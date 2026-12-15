@@ -1,0 +1,135 @@
+{
+  "id": "run_6op92czunkluwznx",
+  "environmentId": "env_wait-reads-fixture",
+  "status": "completed",
+  "variants": ["control"],
+  "seed": 7,
+  "config": {
+    "version": 1,
+    "name": "wait-reads-fixture",
+    "target": {
+      "kind": "web",
+      "variants": {
+        "control": {
+          "url": "http://release.test",
+          "env": {},
+          "headers": {}
+        }
+      },
+      "session": {
+        "timeoutMs": 60000
+      },
+      "capture": {
+        "analytics": ["posthog"],
+        "forwardAnalytics": false,
+        "networkErrors": true,
+        "consoleErrors": true,
+        "screenshots": "never"
+      },
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      }
+    },
+    "personas": [
+      {
+        "id": "release-bot",
+        "name": "Release bot",
+        "summary": "You wait for the check and never give up.",
+        "traits": {
+          "role": "operator",
+          "techProficiency": "intermediate",
+          "patience": 1,
+          "attention": 0.9,
+          "domainFamiliarity": 0.5,
+          "riskTolerance": 0.5,
+          "priceSensitivity": 0.5
+        },
+        "goals": [],
+        "frustrations": [],
+        "device": "desktop",
+        "locale": "en-US",
+        "tags": []
+      }
+    ],
+    "population": {
+      "seed": 7,
+      "size": 1,
+      "models": [],
+      "personas": [
+        {
+          "use": "release-bot",
+          "weight": 1
+        }
+      ],
+      "traitJitter": 0
+    },
+    "scenarios": [
+      {
+        "id": "wait-for-check",
+        "goal": "Wait until the external check passes.",
+        "success": {
+          "type": "event",
+          "name": "check_passed"
+        },
+        "startPath": "/release",
+        "maxSteps": 12,
+        "budgetUsd": 1,
+        "progress": "observation",
+        "weight": 1,
+        "context": {}
+      }
+    ],
+    "metrics": [
+      {
+        "id": "released",
+        "primary": true,
+        "type": "conversion",
+        "event": "check_passed"
+      }
+    ],
+    "analysis": {
+      "method": "bayesian",
+      "minSessionsPerVariant": 30,
+      "decision": {
+        "shipIf": 0.95,
+        "killIf": 0.05
+      },
+      "alpha": 0.05,
+      "clusterBy": ["persona", "model"],
+      "calibrationProfile": "uncalibrated-v0",
+      "materiality": {
+        "fields": []
+      }
+    },
+    "export": [],
+    "policies": [],
+    "defaults": {
+      "model": "fake/model-1",
+      "temperature": 0,
+      "maxConcurrency": 4,
+      "timeCapMs": 720000
+    }
+  },
+  "counts": {
+    "planned": 1,
+    "running": 0,
+    "completed": 1,
+    "failed": 0,
+    "interrupted": 0
+  },
+  "costUsd": 0.007,
+  "sampleHash": "e56cb7b750ed3a44a802e68688ac528d4948da310cce6a98fec53c3b82ff1876",
+  "createdAt": "2026-12-12T04:02:01.534Z",
+  "startedAt": "2026-12-12T04:02:01.484Z",
+  "termination": {
+    "kind": "completed",
+    "elapsedMs": 1165,
+    "capMs": 720000,
+    "lastCompletedStage": "export",
+    "sessionsExecuted": 1,
+    "sessionsPlanned": 1,
+    "failureCount": 0
+  },
+  "finishedAt": "2026-12-12T04:02:02.649Z"
+}

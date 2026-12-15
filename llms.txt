@@ -1,0 +1,31 @@
+# agon
+
+> Simulated-user A/B testing and agentic-squad governance for AI-generated software. LLM-driven users with personas
+> work through variants of a web app, API, CLI or MCP server; agon records every session, analyzes them as an
+> experiment and exports results to PostHog, Amplitude or a warehouse. Pre-alpha, TypeScript and Python, Apache 2.0.
+
+## Start here
+
+- [Agent skill](https://raw.githubusercontent.com/demajh/agon/main/skills/agon/SKILL.md): when to use agon, install, and testing an MCP server, written for agents
+- [README](https://raw.githubusercontent.com/demajh/agon/main/README.md): overview and layout
+- [quickstart](https://raw.githubusercontent.com/demajh/agon/main/docs/quickstart.md): first simulated experiment, and running against an MCP server
+- [agon-yaml](https://raw.githubusercontent.com/demajh/agon/main/docs/agon-yaml.md): the full agon.yaml schema
+
+## Docs
+
+- [authority-predicate](https://raw.githubusercontent.com/demajh/agon/main/docs/authority-predicate.md)
+- [cited-artifact-absence](https://raw.githubusercontent.com/demajh/agon/main/docs/cited-artifact-absence.md)
+- [live-window-recorder](https://raw.githubusercontent.com/demajh/agon/main/docs/live-window-recorder.md): the transition-matrix gate after a release
+- [receipts-and-findings](https://raw.githubusercontent.com/demajh/agon/main/docs/receipts-and-findings.md): results as receipts, and findings that cite them
+- [reopen-a-lapsed-row](https://raw.githubusercontent.com/demajh/agon/main/docs/reopen-a-lapsed-row.md)
+- [results-contract](https://raw.githubusercontent.com/demajh/agon/main/docs/results-contract.md): what every exported row promises
+- [run-retention](https://raw.githubusercontent.com/demajh/agon/main/docs/run-retention.md): what a run keeps and for how long
+- [run-termination](https://raw.githubusercontent.com/demajh/agon/main/docs/run-termination.md): how a run ends, the termination object and exit codes
+- [session-timeline](https://raw.githubusercontent.com/demajh/agon/main/docs/session-timeline.md)
+- [stale-refusal](https://raw.githubusercontent.com/demajh/agon/main/docs/stale-refusal.md)
+- [trial-ledger](https://raw.githubusercontent.com/demajh/agon/main/docs/trial-ledger.md): counting trials per evaluation sample
+
+## Optional
+
+- [Built-in personas](https://github.com/demajh/agon/tree/main/personas)
+- [Contributor rules](https://raw.githubusercontent.com/demajh/agon/main/CLAUDE.md): invariants and commands for changing agon

@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "runId": "run_6op92czunkluwznx",
+  "experimentName": "wait-reads-fixture",
+  "writtenAt": "2026-12-12T04:02:02.667Z",
+  "contract": {
+    "schemaVersion": "2026-10-09.1",
+    "requiredSets": {
+      "sessions": "agon.session.1",
+      "steps": "agon.step.1",
+      "events": "agon.event.1",
+      "result": "agon.result.1"
+    }
+  },
+  "files": [
+    {
+      "file": "run.json",
+      "format": "json",
+      "rows": 1,
+      "bytes": 3115
+    },
+    {
+      "file": "sessions.jsonl",
+      "format": "jsonl",
+      "rows": 1,
+      "bytes": 943
+    },
+    {
+      "file": "steps.jsonl",
+      "format": "jsonl",
+      "rows": 7,
+      "bytes": 6618
+    },
+    {
+      "file": "events.jsonl",
+      "format": "jsonl",
+      "rows": 7,
+      "bytes": 4124
+    }
+  ]
+}

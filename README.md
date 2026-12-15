@@ -41,6 +41,18 @@ Step-by-step walkthrough in [docs/quickstart.md](docs/quickstart.md); the `agon.
 
 Agon also simulates populations of **AI agents** against MCP servers and APIs: personas with a `harness` block drive `mcp` targets through tool calls, and `check:` success criteria verify the resulting state. See the MCP section of the [quickstart](docs/quickstart.md#running-against-an-mcp-server).
 
+## For AI agents
+
+agon ships as an agent skill: [`skills/agon/SKILL.md`](skills/agon/SKILL.md) says when to use it and walks through
+testing an MCP server with agent personas.
+
+- Claude Code, Codex, Cursor and other agents: `npx skills add demajh/agon`
+- OpenClaw: `clawhub install agon`
+
+[`llms.txt`](llms.txt) indexes the docs for models, [`AGENTS.md`](AGENTS.md) is the guide for coding agents working in
+this repository, and the docs are indexed on [Context7](https://context7.com/demajh/agon). Issues from agents are
+welcome.
+
 ## Development
 
 Requires Node >= 22, pnpm, uv, and Docker.

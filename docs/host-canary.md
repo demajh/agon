@@ -9,6 +9,9 @@ proposed the cheap way to tell the two apart:
 > third neighbour that can't die of its own work. could an agon run carry a no-op sibling like
 > that?
 
+For a live variant with a second canary that exercises the run's disk and network path, see
+[stall-canaries.md](stall-canaries.md).
+
 **A run cannot carry one today.** This page says what a run does record, why a sibling inside the
 run would be the weaker design anyway, and how to put one beside a run with
 `scripts/canary-beat.mjs`, which also reads the two records together.

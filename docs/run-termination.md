@@ -308,3 +308,9 @@ the two records together, grading each quiet window as `writers_quiet`, `host_st
 node scripts/canary-beat.mjs beat --out agon-out/beats.jsonl -- pnpm agon run agon.yaml
 node scripts/canary-beat.mjs read ./agon-out --beats agon-out/beats.jsonl
 ```
+
+Neither the cap nor the per-session timeout records a cause. A live variant answers the same question while the run is
+going rather than afterwards: two canaries run beside it, a pure beat that proves the host is scheduling processes and a
+path canary that writes to the run's directory and opens a connection to the address the run talks to, and a sidecar
+names each window `healthy`, `writers`, `shared_path`, `host_stalled` or `canary_fault` (`host_stalled` there is
+`host_stall` here). [stall-canaries.md](stall-canaries.md) describes it.

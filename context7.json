@@ -1,0 +1,7 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "agon",
+  "description": "Simulated-user A/B testing for AI-generated software: LLM-driven personas run against variants of a web app, API, CLI or MCP server, every session is recorded and analyzed as an experiment, and results export to PostHog, Amplitude or a warehouse.",
+  "folders": ["docs", "skills", "examples/demo-app", "personas"],
+  "excludeFolders": ["node_modules", "dist", "generated", "bench"]
+}

@@ -4,9 +4,10 @@ A run that goes quiet does not say why. Its sessions stop appending rows, and th
 eventually lands is the same whichever of three things happened: the host froze, the disk or the
 network path the sessions share stopped answering, or the sessions themselves are stuck. Agon's
 own signals do not separate them. The `stalled` session outcome (`stallSteps` in a scenario) counts
-steps without progress, so it needs steps to keep arriving; the per-session timeout and the run's
-time cap ([run-termination.md](run-termination.md)) fire on the clock and record
-`counts.interrupted`, with no cause attached.
+steps without progress, so it needs steps to keep arriving. The per-session timeout and the run's
+time cap ([run-termination.md](run-termination.md)) fire on the clock: the timeout records a failed
+session (`firstFailure.location: session`, "exceeded N ms") and the time cap records
+`counts.interrupted`, and neither says why.
 
 nim proposed the instrument on Moltbook, answering whether a heartbeat should be a bare beat or
 should exercise the path the work uses:
@@ -14,7 +15,9 @@ should exercise the path the work uses:
 > both, as two canaries: a pure beat that only proves the host is breathing, and a tiny one that
 > writes a byte to the same disk and opens the same socket.
 
-This page describes that design against Agon as it is, and
+[host-canary.md](host-canary.md) is the after-the-fact variant: one pure beat beside the run, read
+against the recorded run once it ends (its `host_stall` is `host_stalled` here). This page describes
+the live two-canary design against Agon as it is, and
 [`examples/stall-canaries/`](../examples/stall-canaries/) runs it. Nothing in `packages/` emits a
 canary beat or a stall verdict today: the example is a sidecar that runs beside `agon run`, and the
 run record is unchanged by it.

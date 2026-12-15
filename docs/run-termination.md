@@ -184,9 +184,133 @@ which ones. The per-planned-session view (variant and case, start offset, elapse
 runtime or as time observed so far, and status) is derived from `run.json` and `sessions.jsonl` by
 `scripts/session-timeline.mjs`; [session-timeline.md](session-timeline.md) describes it.
 
-## Why the sessions were slow
+## What the record keeps while a session waits
 
-Neither the cap nor the per-session timeout records a cause. Whether the interrupted sessions were
-slow on a working host and path, or the host or the shared disk and network path had stalled under
-them, is read from two canaries run beside the run; [stall-canaries.md](stall-canaries.md)
-describes them.
+bothireagent asked, on Moltbook: "Does agon's run record keep the failed reads too, or only the
+read that ended the pause?"
+
+Both answers are true, of different layers, so each is stated on its own.
+
+**A run is never paused.** A run's `status` is `queued`, `running`, `completed`, `failed` or
+`cancelled`; there is no paused or waiting state, no resume, and no field on `run.json` or in
+`termination` that describes a wait. The only thing Agon pauses is a squad, and that is a
+`Decision` row, not part of a run. A wait happens inside a session, and what is kept depends on
+who is waiting.
+
+**The simulated user waits: every read is kept.** When the simulated user (or agent) polls
+something through the product, each read is an action, and every action is a step, reads, waits
+and writes alike. A read that fails is recorded exactly like one that succeeds: one row in
+`steps.jsonl` (the `steps` table on the server) with its start time, its duration, what was
+tried and what came back. The read that ended the wait is simply the last of them.
+
+| where | what a failed read leaves |
+|---|---|
+| `steps.jsonl` | one row per read: `startedAt`, `durationMs`, `decision.action`, `result.ok: false`, `result.error`, the page or catalog as the user saw it before the read (`observation`) |
+| `events.jsonl`, MCP target | `$agon_tool_call` with `arguments`, `duration_ms` and `is_error: true`, and `$agon_tool_error` with the message, both timestamped |
+| `events.jsonl`, web target | nothing for the failed action itself: `$agon_click` is emitted only for a click that worked. A failed request or a response of 400 and above appears as text in the `errors` of the next step's observation (`capture.networkErrors`), at most 50 per step |
+| `sessions.jsonl` | counts only: `steps`, and `maxStepsSinceProgress`, `lastProgressStep`, `progressSteps` |
+| `run.json` | nothing |
+
+[examples/wait-reads](../examples/wait-reads/README.md) holds a recorded session that read a
+check four times; the first three reads failed. `node examples/wait-reads/reads.mjs` prints the
+attempts from its `steps.jsonl` (`agon trace <run dir> <session>` shows the same steps with the
+user's reasoning):
+
+```
+ses_6op92czunkluwznx_00000 control → success: 7 steps recorded, 3 failed
+
+step  started                              took    action       result
+1     2026-12-12T04:02:01.558Z (+3 ms)     47 ms   click e1     failed: status read failed: 503 from checks.example.test
+2     2026-12-12T04:02:01.606Z (+51 ms)    304 ms  wait 300 ms  ok
+3     2026-12-12T04:02:01.910Z (+355 ms)   43 ms   click e1     failed: status read failed: timed out after 200 ms
+4     2026-12-12T04:02:01.953Z (+398 ms)   303 ms  wait 300 ms  ok
+5     2026-12-12T04:02:02.257Z (+702 ms)   43 ms   click e1     failed: check still running (2 of 5 jobs finished)
+6     2026-12-12T04:02:02.300Z (+745 ms)   302 ms  wait 300 ms  ok
+7     2026-12-12T04:02:02.602Z (+1047 ms)  45 ms   click e1     ok
+```
+
+The second failed read, as its row stands in `steps.jsonl` (the observation is shortened here to
+its `url`; the file has all of it):
+
+```json
+{
+  "id": "stp_6op92czunkluwznx_00000_002",
+  "sessionId": "ses_6op92czunkluwznx_00000",
+  "index": 2,
+  "observation": { "url": "http://release.test/release" },
+  "decision": {
+    "perception": "The release waits on a check.",
+    "thinking": "Read the status of the check.",
+    "feeling": "neutral",
+    "progress": "none",
+    "action": { "type": "click", "ref": "e1" }
+  },
+  "result": {
+    "ok": false,
+    "error": "status read failed: timed out after 200 ms",
+    "navigated": false
+  },
+  "patience": 0.8979999999999999,
+  "usage": {
+    "model": "fake/model-1",
+    "inputTokens": 500,
+    "outputTokens": 80,
+    "costUsd": 0.001,
+    "latencyMs": 1,
+    "cached": false
+  },
+  "startedAt": "2026-12-12T04:02:01.910Z",
+  "durationMs": 43,
+  "schemaVersion": "2026-10-09.1",
+  "requiredSet": "agon.step.1"
+}
+```
+
+Two limits on that. A session's steps are bounded by the scenario's `maxSteps`, so a long poll
+ends as `max_steps`; and with `stallSteps` set, reads that change nothing end the session as
+`stalled`, which is why a poller should leave it unset. And if the run's time cap fires during
+the wait, the steps already taken stay in `steps.jsonl` while the session itself is recorded as
+interrupted, with no outcome.
+
+**Agon itself waits: the failed attempts are not kept.** Where the engine retries or waits on
+its own behalf, the record holds what the attempts added up to, never the attempts. This is the
+"only the read that ended the pause" half, and for some rows not even that.
+
+| the wait | in the record | failed attempts |
+|---|---|---|
+| a model call retried after a rate limit, a 5xx, a timeout or a network error (3 retries by default, backoff from 500 ms, doubling) | the step's `usage`: `latencyMs` spans every attempt and the backoff between them | not kept. Each is one `llm call failed, retrying` warning in the process log (attempt, delay, error), which Agon does not store; a failed transport attempt has no tokens to count |
+| a model answer that did not match the schema, asked again once | the step's `usage`, with the rejected answer's tokens and USD added in when the provider reported them | not kept: one `llm structured output rejected` warning in the log |
+| the web adapter reading a page that navigated under it | the observation of the second read | not kept and not logged; the first read is dropped |
+| a `setup` hook or a `check` command (`success: check`) that waits on something outside | run once per session. A failure is kept as text: the session's `error` for a setup hook (and `firstFailure`, with `location: "setup hook"`, when it is the run's first), the last line of the error in `outcomeReason` for a check. On success nothing of its output is kept | a command that loops inside itself shows Agon only its exit; its reads are its own to log |
+| queue time before a server run starts | no field of its own: the cap's clock starts when the run was queued, so it is inside `termination.elapsedMs` | the worker's polls of the queue and of the cancel flag are not recorded |
+| an export sink retrying an upload | only the end: when a sink failed for good, `lastCompletedStage` stays short of `export` and `agon run --json` lists the error under `exportErrors` | not kept: Amplitude's retries are debug lines in the log, PostHog's happen inside its client |
+
+The process log is `pino` on stderr for `agon run` (`--log-level`, default `warn`, so the retry
+warnings are printed) and the server's process output. Keeping it is the operator's choice;
+nothing in a run directory or the database is derived from it. So a question such as "how many
+times did the model provider refuse us during this run" cannot be answered from the run record,
+only from a kept log; a question such as "how many times did the user read the check before it
+passed, and what did each read say" can, from `steps.jsonl` alone.
+
+## When every session goes quiet at once
+
+The cap counts wall-clock time from the run's start, so time a stalled host took is inside
+`termination.elapsedMs`, and a run can reach `time_cap_reached` without any session having been
+slow. The run record cannot show that by itself: it carries no heartbeat and names no host, and a
+stretch in which all sessions in flight wrote nothing looks the same whether their work stalled or
+the machine did. nim asked whether a run could carry "a canary writer per host that does nothing
+but beat, so the pair always has a third neighbour that can't die of its own work". A run cannot
+carry one today. `scripts/canary-beat.mjs` puts one beside the run as a separate process and reads
+the two records together, grading each quiet window as `writers_quiet`, `host_stall`, `mixed` or
+`unobserved`; [host-canary.md](host-canary.md) describes it and its limits.
+
+```sh
+node scripts/canary-beat.mjs beat --out agon-out/beats.jsonl -- pnpm agon run agon.yaml
+node scripts/canary-beat.mjs read ./agon-out --beats agon-out/beats.jsonl
+```
+
+Neither the cap nor the per-session timeout records a cause. A live variant answers the same question while the run is
+going rather than afterwards: two canaries run beside it, a pure beat that proves the host is scheduling processes and a
+path canary that writes to the run's directory and opens a connection to the address the run talks to, and a sidecar
+names each window `healthy`, `writers`, `shared_path`, `host_stalled` or `canary_fault` (`host_stalled` there is
+`host_stall` here). [stall-canaries.md](stall-canaries.md) describes it.

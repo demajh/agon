@@ -13,7 +13,7 @@ any recorded run, so the table can be filled in from runs of your own.
 | | Count |
 |---|---|
 | Date of this count | 2026-11-11 |
-| Run directories committed to this repository | 1 (`examples/run-report/run_ozsunqg7j34l56uj`, run on 2026-10-18) |
+| Run directories read by this count | 1 (`examples/run-report/run_ozsunqg7j34l56uj`, run on 2026-10-18) |
 | Of those, runs whose judge was a model | 0 (that run used the offline fake, `fake/model-1`) |
 | Sessions with an anchored outcome and a judgement | 0 |
 | Sessions the judge rated high | 0 |
@@ -51,7 +51,7 @@ A session in Agon can be graded twice, by two things that fail differently.
   `url:<pattern>`, `text:<needle>` or `check:<command>`. It reads something the simulated user did
   not write: an event the product emitted, the page the browser is on, or the state a command
   finds after the session. It sets `outcome` on the session; anything other than `success`
-  (`gave_up`, `max_steps`, `stalled`, `budget_exceeded`, `error`) is a failure of the check.
+  (`gave_up`, `max_steps`, `stalled`, `budget_exceeded`, `error`) means the check failed or was never met.
   `criterionMet` in `packages/engine/src/session/success.ts` calls it "ground truth for a session,
   independent of what the simulated user believes".
 - **The judge** is a model that reads the transcript after the session and returns a `judgement`:

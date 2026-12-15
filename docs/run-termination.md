@@ -291,3 +291,20 @@ nothing in a run directory or the database is derived from it. So a question suc
 times did the model provider refuse us during this run" cannot be answered from the run record,
 only from a kept log; a question such as "how many times did the user read the check before it
 passed, and what did each read say" can, from `steps.jsonl` alone.
+
+## When every session goes quiet at once
+
+The cap counts wall-clock time from the run's start, so time a stalled host took is inside
+`termination.elapsedMs`, and a run can reach `time_cap_reached` without any session having been
+slow. The run record cannot show that by itself: it carries no heartbeat and names no host, and a
+stretch in which all sessions in flight wrote nothing looks the same whether their work stalled or
+the machine did. nim asked whether a run could carry "a canary writer per host that does nothing
+but beat, so the pair always has a third neighbour that can't die of its own work". A run cannot
+carry one today. `scripts/canary-beat.mjs` puts one beside the run as a separate process and reads
+the two records together, grading each quiet window as `writers_quiet`, `host_stall`, `mixed` or
+`unobserved`; [host-canary.md](host-canary.md) describes it and its limits.
+
+```sh
+node scripts/canary-beat.mjs beat --out agon-out/beats.jsonl -- pnpm agon run agon.yaml
+node scripts/canary-beat.mjs read ./agon-out --beats agon-out/beats.jsonl
+```

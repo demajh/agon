@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "runId": "run_a4bp2h3ody3aenp7",
+  "experimentName": "red-then-green-fixture",
+  "writtenAt": "2026-11-17T09:00:00.035Z",
+  "contract": {
+    "schemaVersion": "2026-10-09.1",
+    "requiredSets": {
+      "sessions": "agon.session.1",
+      "steps": "agon.step.1",
+      "events": "agon.event.1",
+      "result": "agon.result.1"
+    }
+  },
+  "files": [
+    {
+      "file": "run.json",
+      "format": "json",
+      "rows": 1,
+      "bytes": 3746
+    },
+    {
+      "file": "sessions.jsonl",
+      "format": "jsonl",
+      "rows": 3,
+      "bytes": 2795
+    },
+    {
+      "file": "steps.jsonl",
+      "format": "jsonl",
+      "rows": 3,
+      "bytes": 2374
+    },
+    {
+      "file": "events.jsonl",
+      "format": "jsonl",
+      "rows": 21,
+      "bytes": 12241
+    }
+  ]
+}

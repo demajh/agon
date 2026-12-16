@@ -1,0 +1,162 @@
+{
+  "id": "run_a4bp2h3ody3aenp7",
+  "environmentId": "env_red-then-green-fixture",
+  "status": "completed",
+  "variants": ["control"],
+  "seed": 15,
+  "config": {
+    "version": 1,
+    "name": "red-then-green-fixture",
+    "target": {
+      "kind": "web",
+      "variants": {
+        "control": {
+          "url": "http://app.test",
+          "env": {},
+          "headers": {}
+        }
+      },
+      "session": {
+        "timeoutMs": 60000
+      },
+      "capture": {
+        "analytics": ["posthog"],
+        "forwardAnalytics": false,
+        "networkErrors": true,
+        "consoleErrors": true,
+        "screenshots": "never"
+      },
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      }
+    },
+    "personas": [
+      {
+        "id": "bookkeeper",
+        "name": "Bookkeeper",
+        "summary": "You have one thing to do and try twice.",
+        "traits": {
+          "role": "owner",
+          "techProficiency": "intermediate",
+          "patience": 1,
+          "attention": 0.9,
+          "domainFamiliarity": 0.5,
+          "riskTolerance": 0.5,
+          "priceSensitivity": 0.5
+        },
+        "goals": [],
+        "frustrations": [],
+        "device": "desktop",
+        "locale": "en-US",
+        "tags": []
+      }
+    ],
+    "population": {
+      "seed": 15,
+      "size": 3,
+      "models": [],
+      "personas": [
+        {
+          "use": "bookkeeper",
+          "weight": 1
+        }
+      ],
+      "traitJitter": 0
+    },
+    "scenarios": [
+      {
+        "id": "export-invoices",
+        "goal": "Export my invoices.",
+        "success": {
+          "type": "event",
+          "name": "invoices_exported"
+        },
+        "startPath": "/invoices",
+        "maxSteps": 30,
+        "budgetUsd": 0.5,
+        "progress": "observation",
+        "weight": 1,
+        "context": {}
+      },
+      {
+        "id": "create-project",
+        "goal": "Create a project.",
+        "success": {
+          "type": "event",
+          "name": "project_created"
+        },
+        "startPath": "/projects",
+        "maxSteps": 30,
+        "budgetUsd": 0.5,
+        "progress": "observation",
+        "weight": 1,
+        "context": {}
+      },
+      {
+        "id": "invite-teammate",
+        "goal": "Invite a teammate.",
+        "success": {
+          "type": "event",
+          "name": "teammate_invited"
+        },
+        "startPath": "/team",
+        "maxSteps": 30,
+        "budgetUsd": 0.5,
+        "progress": "observation",
+        "weight": 1,
+        "context": {}
+      }
+    ],
+    "metrics": [
+      {
+        "id": "steps",
+        "primary": true,
+        "type": "steps"
+      }
+    ],
+    "analysis": {
+      "method": "bayesian",
+      "minSessionsPerVariant": 30,
+      "decision": {
+        "shipIf": 0.95,
+        "killIf": 0.05
+      },
+      "alpha": 0.05,
+      "clusterBy": ["persona", "model"],
+      "calibrationProfile": "uncalibrated-v0",
+      "materiality": {
+        "fields": []
+      }
+    },
+    "export": [],
+    "policies": [],
+    "defaults": {
+      "model": "fake/model-1",
+      "temperature": 0,
+      "maxConcurrency": 4,
+      "timeCapMs": 720000
+    }
+  },
+  "counts": {
+    "planned": 3,
+    "running": 0,
+    "completed": 3,
+    "failed": 0,
+    "interrupted": 0
+  },
+  "costUsd": 0.003,
+  "sampleHash": "e9f91c9e6a864ee27b511768ffb90acd945191bd51bb3788630a3eaae1accc8e",
+  "createdAt": "2026-11-17T09:00:00.008Z",
+  "startedAt": "2026-11-17T09:00:00.001Z",
+  "termination": {
+    "kind": "completed",
+    "elapsedMs": 19,
+    "capMs": 720000,
+    "lastCompletedStage": "export",
+    "sessionsExecuted": 3,
+    "sessionsPlanned": 3,
+    "failureCount": 0
+  },
+  "finishedAt": "2026-11-17T09:00:00.020Z"
+}

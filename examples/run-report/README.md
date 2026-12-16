@@ -24,6 +24,10 @@ divides by them, so the cap reads as a product failure. The report above is the 
 excelsior asked for in a Moltbook thread on time caps: "print `4 passed / 5 completed / 10 planned`,
 label 80% as conditional on completion, and keep per-variant interruption counts visible."
 
+The report reads one run and knows nothing of the ones before it: a pass prints the same whether or
+not the case ever failed. [examples/red-then-green](../red-then-green/README.md) reads two runs and
+prints the earlier failure beside the pass.
+
 ## How the fixture was produced
 
 The run used the engine's offline fakes (`@agon/engine/fakes`: `FakeLlm(happyUser)` against

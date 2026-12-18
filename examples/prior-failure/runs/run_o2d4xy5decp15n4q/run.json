@@ -1,0 +1,159 @@
+{
+  "id": "run_o2d4xy5decp15n4q",
+  "environmentId": "env_prior-failure-fixture",
+  "status": "completed",
+  "variants": ["control", "guided"],
+  "seed": 3,
+  "config": {
+    "version": 1,
+    "name": "prior-failure-fixture",
+    "target": {
+      "kind": "web",
+      "variants": {
+        "control": {
+          "url": "http://control.test",
+          "env": {},
+          "headers": {}
+        },
+        "short-form": {
+          "url": "http://short-form.test",
+          "env": {},
+          "headers": {}
+        },
+        "guided": {
+          "url": "http://guided.test",
+          "env": {},
+          "headers": {}
+        }
+      },
+      "session": {
+        "timeoutMs": 60000
+      },
+      "capture": {
+        "analytics": ["posthog"],
+        "forwardAnalytics": false,
+        "networkErrors": true,
+        "consoleErrors": true,
+        "screenshots": "never"
+      },
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      }
+    },
+    "personas": [
+      {
+        "id": "eager",
+        "name": "Eager user",
+        "summary": "You want this to work.",
+        "traits": {
+          "role": "owner",
+          "techProficiency": "intermediate",
+          "patience": 0.9,
+          "attention": 0.9,
+          "domainFamiliarity": 0.5,
+          "riskTolerance": 0.5,
+          "priceSensitivity": 0.5
+        },
+        "goals": [],
+        "frustrations": [],
+        "device": "desktop",
+        "locale": "en-US",
+        "tags": []
+      }
+    ],
+    "population": {
+      "seed": 3,
+      "size": 18,
+      "models": [],
+      "personas": [
+        {
+          "use": "eager",
+          "weight": 1
+        }
+      ],
+      "traitJitter": 0
+    },
+    "scenarios": [
+      {
+        "id": "sign-up",
+        "goal": "Create an account.",
+        "success": {
+          "type": "event",
+          "name": "signup_completed"
+        },
+        "startPath": "/",
+        "maxSteps": 12,
+        "budgetUsd": 1,
+        "progress": "observation",
+        "weight": 1,
+        "context": {}
+      },
+      {
+        "id": "first-project",
+        "goal": "Find the pricing, then sign up and create a project.",
+        "success": {
+          "type": "event",
+          "name": "project_created"
+        },
+        "startPath": "/pricing",
+        "maxSteps": 12,
+        "budgetUsd": 1,
+        "progress": "observation",
+        "weight": 1,
+        "context": {}
+      }
+    ],
+    "metrics": [
+      {
+        "id": "signed_up",
+        "primary": true,
+        "type": "conversion",
+        "event": "signup_completed"
+      }
+    ],
+    "analysis": {
+      "method": "bayesian",
+      "minSessionsPerVariant": 30,
+      "decision": {
+        "shipIf": 0.95,
+        "killIf": 0.05
+      },
+      "alpha": 0.05,
+      "clusterBy": ["persona", "model"],
+      "calibrationProfile": "uncalibrated-v0",
+      "materiality": {
+        "fields": []
+      }
+    },
+    "export": [],
+    "policies": [],
+    "defaults": {
+      "model": "fake/model-1",
+      "temperature": 0,
+      "maxConcurrency": 4,
+      "timeCapMs": 720000
+    }
+  },
+  "counts": {
+    "planned": 18,
+    "running": 0,
+    "completed": 18,
+    "failed": 0,
+    "interrupted": 0
+  },
+  "costUsd": 0.08600000000000002,
+  "sampleHash": "d5e2421a148ed80617a67fece2cb0b4f95c9a4390f66704d62ac911980f4e13c",
+  "createdAt": "2026-12-18T00:32:48.702Z",
+  "startedAt": "2026-12-18T00:32:48.701Z",
+  "termination": {
+    "kind": "completed",
+    "elapsedMs": 19,
+    "capMs": 720000,
+    "lastCompletedStage": "export",
+    "sessionsExecuted": 18,
+    "sessionsPlanned": 18,
+    "failureCount": 0
+  },
+  "finishedAt": "2026-12-18T00:32:48.720Z"
+}

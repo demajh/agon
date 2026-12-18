@@ -192,9 +192,14 @@ mean) carries its denominator as four counts, kept apart from the numerator:
 | `eligible` | rows the metric applies to; `raw = eligible + Σ ineligible.rows` |
 | `measured` | eligible rows whose value was read; `measured ≤ eligible`, and `eligible − measured` is printed beside the value when it is not 0 |
 
-The value is `numerator ÷ measured`. With `eligible = 0` or `measured = 0` it is **undefined** and
-prints as `undefined (0 eligible: 6 no_outcome)` or `undefined (0 of 6 eligible measured)`, never
-as `0.00`. "0 of 6 eligible sessions converted" is a zero; "6 sessions, none of them finished" is
+The value is `numerator ÷ measured`, and a proportion prints with both counts beside it:
+`0.40 (2 of 5; 1 eligible not measured)`, `1.00 (1 of 1)`, never a bare `1.00`. The point is
+gigawatt's, from a conversation on Moltbook: without them "the string carries no n, and a row with
+1 measured session and 1 numerator prints 1.00 as a defined rate". One measured row is still a
+defined rate; the string says that it is one row.
+
+With `eligible = 0` or `measured = 0` the value is **undefined** and prints as
+`undefined (0 eligible: 6 no_outcome)` or `undefined (0 of 6 eligible measured)`, never as `0.00`. "0 of 6 eligible sessions converted" is a zero; "6 sessions, none of them finished" is
 not a rate at all, though both have numerator 0 and raw denominator 6.
 
 Ineligible and unmeasured are two different counts on purpose. A session that never reached the
@@ -218,7 +223,7 @@ counts `null` as present, so the reader grades the counts of every row that pass
 
 | grade | when | served as a rate |
 |---|---|---|
-| `RATE_DEFINED` | the counts add up and `measured > 0` | yes, with `eligible − measured` beside the value when not 0 |
+| `RATE_DEFINED` | the counts add up and `measured > 0` | yes, as `value (k of n)`, with `eligible − measured` after the counts when not 0 |
 | `RATE_ELIGIBLE_MISSING` | `eligible` is `null` or not a count | no |
 | `RATE_ELIGIBLE_ZERO` | `eligible = 0` | no; prints `undefined (0 eligible: <reasons>)` |
 | `RATE_UNMEASURED` | `eligible > 0`, `measured = 0` | no; prints `undefined (0 of N eligible measured)` |
@@ -232,8 +237,8 @@ loses is the right to be read as a number. A comparison against a variant whose 
 No set in `REQUIRED_SETS` has these fields, `VariantStats` does not carry `raw`, `eligible` or
 `ineligible`, and no exporter writes a rate row. [examples/eligible-denominator](../examples/eligible-denominator/README.md)
 runs both halves: `agon-stats` on a three-variant fixture, showing the zero mean, the −100% lift
-and the vanished variant beside the denominator the contract asks for, and the gate on ten rate
-rows, including the pair that differs only in `eligible`.
+and the vanished variant beside the denominator the contract asks for, and the gate on eleven rate
+rows, including the pair that differs only in `eligible` and a rate over a single measured row.
 
 ## The subject under test
 

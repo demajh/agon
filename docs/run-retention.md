@@ -108,3 +108,10 @@ agon trace ./agon-out                 # lists the sessions of the newest run und
 cat ./agon-out/<runId>/manifest.json  # every file the JSONL sink wrote, with row counts and bytes
 agon ledger ./agon-out/<runId>        # every ledger entry against the run's sample, M included
 ```
+
+What was removed shows up when a question reaches back past it. `node scripts/prior-failure.mjs
+./agon-out` asks, for every row of the newest run that passes today, when it last failed, and
+answers from the run directories and the ledger: a row whose earlier runs are all kept and clean
+prints "no prior failure found", and a row whose earlier runs the ledger still names but whose
+sessions are gone prints "no record kept"
+([examples/prior-failure](../examples/prior-failure/README.md)).

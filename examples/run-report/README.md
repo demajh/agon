@@ -38,3 +38,7 @@ up. Nothing in the records was edited except the export path in
 `steps.jsonl`, `events.jsonl` and `manifest.json` are omitted; the report reads only `run.json` and
 `sessions.jsonl`. `agon trace` and `agon compare` need the full directory and are not meant to run
 on this one.
+
+For the rows of a run that are green, [examples/prior-failure](../prior-failure/README.md) reports
+the last earlier failure the kept history can show, and prints "no record kept" where it cannot
+show one.

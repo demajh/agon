@@ -63,15 +63,22 @@ def denominator(rows: list[SessionRow], variant: str, metric: dict[str, Any]) ->
     return Denominator(len(mine), dict(ineligible), len(eligible), measured)
 
 
-def contract_value(numerator: float | None, d: Denominator) -> str:
-    """The value as the contract prints it: undefined, with the reason, if nothing was measured."""
+def contract_value(numerator: float | None, d: Denominator, metric_type: str) -> str:
+    """The value as the contract prints it: undefined, with the reason, if nothing was measured.
+
+    A defined value carries its counts: ``k of n`` for a proportion, ``mean of n`` for a mean,
+    whose numerator is a sum and not a count of rows.
+    """
     if d.eligible == 0:
         reasons = ", ".join(f"{n} {r}" for r, n in sorted(d.ineligible.items()))
         return f"undefined (0 eligible: {reasons})"
     if d.measured == 0:
         return f"undefined (0 of {d.eligible} eligible measured)"
     assert numerator is not None
-    return f"{numerator / d.measured:.2f}"
+    value = f"{numerator / d.measured:.2f}"
+    if metric_type == "conversion":
+        return f"{value} ({round(numerator)} of {d.measured})"
+    return f"{value} (mean of {d.measured})"
 
 
 def main() -> int:
@@ -106,7 +113,7 @@ def main() -> int:
             print(
                 f"{metric_id:<26} {variant:<10} {today:<34} "
                 f"{d.raw:>3} {inelig:>6} {d.eligible:>4} {d.measured:>4}  "
-                f"{contract_value(numerator, d)}"
+                f"{contract_value(numerator, d, metrics[metric_id]['type'])}"
             )
 
     print()

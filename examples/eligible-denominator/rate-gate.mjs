@@ -9,6 +9,10 @@
 // require a denominator to declare how many of its rows were eligible, or only how the numerator
 // was read?"
 //
+// A defined rate prints its counts beside the value, "1.00 (1 of 1)" and never a bare "1.00".
+// That point is gigawatt's, from a conversation on Moltbook: "the string carries no n, and a row
+// with 1 measured session and 1 numerator prints 1.00 as a defined rate".
+//
 // Run after `pnpm build` (it imports the built packages by path, so it needs no package of its own):
 //   node examples/eligible-denominator/rate-gate.mjs
 // Exits 1 when a grade or a printed value differs from the one written in rate-rows.jsonl.
@@ -74,7 +78,10 @@ const isCount = (n) => Number.isInteger(n) && n >= 0;
 
 /**
  * Grades the denominator of a row that passed the gate. Only RATE_DEFINED is served as a rate;
- * every other grade keeps the row as a record of its counts and prints no number.
+ * every other grade keeps the row as a record of its counts and prints no number. A served rate
+ * prints as "value (k of n)", k the numerator and n the measured rows, so the string cannot be
+ * copied without the count it was computed over. The grade does not change with n: 1 of 1 is
+ * RATE_DEFINED like 500 of 500, and the reader of the string decides what one row is worth.
  */
 export function gradeRate(row) {
   const { numerator, denominator: d } = row;
@@ -109,9 +116,13 @@ export function gradeRate(row) {
   }
   const unmeasured = d.eligible - d.measured;
   const value = (numerator / d.measured).toFixed(2);
+  const counts = `${numerator} of ${d.measured}`;
   return {
     grade: 'RATE_DEFINED',
-    printed: unmeasured > 0 ? `${value} (${unmeasured} eligible not measured)` : value,
+    printed:
+      unmeasured > 0
+        ? `${value} (${counts}; ${unmeasured} eligible not measured)`
+        : `${value} (${counts})`,
   };
 }
 
@@ -150,7 +161,7 @@ function main() {
   const here = dirname(fileURLToPath(import.meta.url));
   const lines = readFileSync(join(here, 'rate-rows.jsonl'), 'utf8').split('\n').filter(Boolean);
   const gate = new RowGate({ registry, readerSet: RATE_SET, quarantineTtlMs: 60_000 });
-  const widths = [5, 26, 26, 38];
+  const widths = [5, 26, 26, 44];
   const line = (cells) =>
     `${cells.map((c, i) => (i < widths.length ? String(c).padEnd(widths[i]) : String(c))).join('  ')}\n`;
   process.stdout.write(line(['case', 'gate', 'grade', 'printed', 'missing']));
@@ -207,7 +218,7 @@ function main() {
   );
   const meanOfRates = (zeroFilled.reduce((a, b) => a + b, 0) / zeroFilled.length).toFixed(2);
   const emptyOnly = gradeRate(merge([shards[1], shards[1]]));
-  const mergeOk = merged.printed === '0.50' && emptyOnly.grade === 'RATE_ELIGIBLE_ZERO';
+  const mergeOk = merged.printed === '0.50 (3 of 6)' && emptyOnly.grade === 'RATE_ELIGIBLE_ZERO';
 
   process.stdout.write(`\nserved as a rate:        ${served.length} (${served.join(', ')})\n`);
   process.stdout.write(`no eligible count refused at stamp: ${refused}/1\n`);

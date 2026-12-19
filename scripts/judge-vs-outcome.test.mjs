@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, describe, it } from 'node:test';
-import { countRun, render, report, wilson } from './judge-vs-outcome.mjs';
+import { BOUND, countRun, render, report, wilson } from './judge-vs-outcome.mjs';
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const out = mkdtempSync(join(tmpdir(), 'judge-vs-outcome-'));
@@ -106,7 +106,7 @@ describe('judge-vs-outcome', () => {
     assert.equal(r.disagreementRate, 0.5);
     assert.equal(r.sample, 'small');
     const text = render(r);
-    assert.match(text, /2 of 4 \(50\.0%/);
+    assert.match(text, /2 of 4 \(floor 50\.0%/);
     assert.match(text, /Small sample: 4 rated-high session\(s\)/);
     assert.match(text, /no \(scripted judge\)/);
   });
@@ -117,6 +117,44 @@ describe('judge-vs-outcome', () => {
     assert.equal(r.disagreementRate, null);
     assert.equal(r.sample, 'none');
     assert.match(render(r), /undefined \(0 of 0\)\. No sample/);
+  });
+
+  it('labels every disagreement figure a floor, in the table cell, the sentence and the JSON', () => {
+    const r = report([out]);
+    assert.equal(BOUND, 'floor');
+    assert.equal(r.bound, 'floor');
+    assert.equal(r.judgeSawOutcome, true);
+    assert.match(r.boundReason, /shown the outcome before it ruled/);
+    const lines = render(r).split('\n');
+    const header = lines.find((line) => line.startsWith('run '));
+    assert.match(header, /of those, outcome failed \(floor\)/);
+    // The counted run and the total carry the label in the cell; the scripted run is not a figure.
+    assert.match(
+      lines.find((line) => line.startsWith('run_live')),
+      /2 \(floor\)\s+yes$/,
+    );
+    assert.match(
+      lines.find((line) => line.startsWith('total counted')),
+      /2 \(floor\)$/,
+    );
+    assert.doesNotMatch(
+      lines.find((line) => line.startsWith('run_scripted')),
+      /floor/,
+    );
+    const rate = lines.find((line) => line.startsWith('outcome check failed'));
+    assert.match(
+      rate,
+      /rated-high work, floor: 2 of 4 \(floor 50\.0%, 95% Wilson interval of the floor/,
+    );
+    assert.ok(lines.some((line) => line.startsWith('floor: the judge was shown the outcome')));
+    assert.match(
+      lines.find((line) => line.startsWith('the other direction')),
+      /floor for the same reason: 1 of 2/,
+    );
+    assert.match(
+      lines.find((line) => line.startsWith('Small sample')),
+      /with the word floor/,
+    );
   });
 
   it('computes the Wilson interval', () => {

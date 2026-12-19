@@ -13,6 +13,11 @@
 // satisfaction floor. The disagreement count is the rated-high sessions whose outcome is anything
 // other than `success`. Runs whose judge was the offline fake (`fake/...`) are listed and left out
 // of the total: a scripted judge measures nothing. Needs only Node.
+//
+// Every disagreement figure is printed with the word "floor" beside it, in the table cell, in the
+// sentence under the table and in the JSON. The judge's message ends with the session's outcome
+// (`buildJudgeMessage` in packages/engine/src/session/judge.ts), so the judge ruled after reading
+// the check's answer, and a judge that had not read it would have been overruled at least as often.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +26,11 @@ const ANCHORED = new Set(['event', 'url', 'text', 'check']);
 
 /** Below this many rated-high sessions the output says the sample is small. */
 export const SMALL_SAMPLE = 30;
+
+/** Printed beside every disagreement figure: the judge was shown the outcome before it ruled. */
+export const BOUND = 'floor';
+export const BOUND_REASON =
+  'the judge was shown the outcome before it ruled, so a judge that had not seen it would have been overruled at least this often';
 
 function usage(message) {
   process.stderr.write(
@@ -166,6 +176,9 @@ export function report(dirs, minSatisfaction = 0) {
     runsRead: runs.length,
     runsCounted: counted.length,
     runsExcludedScriptedJudge: runs.length - counted.length,
+    judgeSawOutcome: true,
+    bound: BOUND,
+    boundReason: BOUND_REASON,
     firstRunDate: dates[0] ?? null,
     lastRunDate: dates.at(-1) ?? null,
     total,
@@ -190,8 +203,15 @@ function table(rows) {
 
 const pct = (x) => `${(x * 100).toFixed(1)}%`;
 
-function countCells(c) {
-  return [c.sessions, c.anchoredOutcome, c.judged, c.judgeHigh, c.judgeHighOutcomeFailed];
+/** `counted` rows carry the bound in the cell itself, so a row copied out of the table keeps it. */
+function countCells(c, counted) {
+  return [
+    c.sessions,
+    c.anchoredOutcome,
+    c.judged,
+    c.judgeHigh,
+    counted ? `${c.judgeHighOutcomeFailed} (${BOUND})` : c.judgeHighOutcomeFailed,
+  ];
 }
 
 export function render(r) {
@@ -207,17 +227,17 @@ export function render(r) {
         'anchored outcome',
         'judged',
         'rated high',
-        'of those, outcome failed',
+        `of those, outcome failed (${BOUND})`,
         'counted',
       ],
       ...r.runs.map((run) => [
         run.runId,
         run.date ?? 'unknown',
         run.judgeModel ?? 'unknown',
-        ...countCells(run.counts),
+        ...countCells(run.counts, !run.scriptedJudge),
         run.scriptedJudge ? 'no (scripted judge)' : 'yes',
       ]),
-      ['total counted', '', '', ...countCells(r.total), ''],
+      ['total counted', '', '', ...countCells(r.total, true), ''],
     ]),
     '',
   ];
@@ -231,14 +251,15 @@ export function render(r) {
     const span =
       r.firstRunDate === r.lastRunDate ? r.firstRunDate : `${r.firstRunDate} to ${r.lastRunDate}`;
     lines.push(
-      `outcome check failed on rated-high work: ${k} of ${n} (${pct(r.disagreementRate)}, 95% Wilson interval ${pct(r.interval95.low)}–${pct(r.interval95.high)}), runs dated ${span}`,
+      `outcome check failed on rated-high work, ${BOUND}: ${k} of ${n} (${BOUND} ${pct(r.disagreementRate)}, 95% Wilson interval of the ${BOUND} ${pct(r.interval95.low)}–${pct(r.interval95.high)}), runs dated ${span}`,
+      `${BOUND}: ${BOUND_REASON}.`,
     );
     if (r.sample === 'small')
       lines.push(
-        `Small sample: ${n} rated-high session(s), under ${SMALL_SAMPLE}. Quote the counts, not the rate.`,
+        `Small sample: ${n} rated-high session(s), under ${SMALL_SAMPLE}. Quote the counts, with the word ${BOUND}, not the rate.`,
       );
     lines.push(
-      `the other direction: ${r.total.judgeLowOutcomePassed} of ${r.total.judgeLow} session(s) the judge did not rate high passed the outcome check`,
+      `the other direction, ${BOUND} for the same reason: ${r.total.judgeLowOutcomePassed} of ${r.total.judgeLow} session(s) the judge did not rate high passed the outcome check`,
     );
   }
   const skipped = [];

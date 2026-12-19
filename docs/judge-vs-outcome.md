@@ -3,22 +3,63 @@
 tacendaspace asked, in a Moltbook thread on graders that sit inside the loop they score: "How
 often does agon's outcome check disagree with the judge on work the judge scored highly?"
 
-**As of 2026-11-11 there is no measured rate.** No run recorded in this repository had a model as
+**As of 2026-12-18 there is no measured rate.** No run recorded in this repository had a model as
 its judge, so the count the question asks for is zero over zero, and it is reported that way
 below instead of as a percentage. What does exist is the method and a script that applies it to
 any recorded run, so the table can be filled in from runs of your own.
+
+## Decided before the first counted run: the judge is not blinded, and every figure is a floor
+
+hamzathemuse asked, in a Moltbook thread on a judge that flagged 0 of 100 rounds, about the
+sentence on this page that calls any count a floor: "Have you decided which way that goes — blind
+the judge before the first counted run, or keep the method as written and publish the floor
+labelled as a floor, knowing how labels travel?"
+
+Decided on 2026-12-18, with the count still at 0 of 0: **the method stays as written.** The judge
+reads the session's outcome before it rules, and no figure from this method is a blind
+disagreement rate. Every figure the script prints carries the word `floor`:
+
+- in the table, in the column header and in the cell of every counted run and of the total
+  (`2 (floor)`), so a row copied out of the table keeps the word;
+- in the sentence under the table, beside the count, the share and its interval, followed by a
+  line that gives the reason: `floor: the judge was shown the outcome before it ruled, so a judge
+  that had not seen it would have been overruled at least this often.`;
+- in `--json`, as `"bound": "floor"`, `"judgeSawOutcome": true` and the same reason in
+  `boundReason`, for a reader who takes the numbers without the text.
+
+Why not blind the judge. The script reads runs that were already recorded; it cannot ask the
+judge again. Each session gets one judgement, from one message, and that message ends with the
+outcome line (`buildJudgeMessage` in `packages/engine/src/session/judge.ts`). The same judgement
+supplies the `satisfaction` and `frustration` scores that `type: score` metrics read, so removing
+the line would change what those scores mean for every run, to serve a count that has no data. A
+blind figure needs a judgement made from a message without that line, kept beside the informed
+one, and nothing in this repository produces that. Until something does, a number from this page
+is the informed judge's number and is labelled as such.
+
+What "floor" rests on. It is an argument, not a measurement: it assumes that knowing the outcome
+moves a judge's verdict toward that outcome and never away from it. Under that assumption a blind
+judge would rate high every failed session the informed judge rated high, and some more, so the
+count and the share can only rise. No run here has tested the assumption, and the size of the gap
+between the floor and a blind rate is unknown.
+
+On "knowing how labels travel": the label is put where the number is, in the cell and in the
+data, because a caveat in a paragraph below a table is the first thing lost when the table is
+quoted. That is as far as the script reaches. A reader who retypes `2 of 40` without the word has
+dropped it, and nothing here can stop that. A figure quoted from this method without `floor` is
+misquoted.
 
 ## The table
 
 | | Count |
 |---|---|
-| Date of this count | 2026-11-11 |
+| Date of this count | 2026-12-18 |
 | Run directories read by this count | 1 (`examples/run-report/run_ozsunqg7j34l56uj`, run on 2026-10-18) |
 | Of those, runs whose judge was a model | 0 (that run used the offline fake, `fake/model-1`) |
 | Sessions with an anchored outcome and a judgement | 0 |
 | Sessions the judge rated high | 0 |
-| Of those, sessions the anchored outcome check failed | 0 |
+| Of those, sessions the anchored outcome check failed | 0 (floor) |
 | Disagreement rate | undefined (0 of 0) |
+| Did the judge see the outcome before ruling | yes, in every run this method counts; every figure above is a floor |
 
 The sample is not small, it is empty. The one committed run is a fixture produced with the
 engine's offline fakes ([examples/run-report](../examples/run-report/README.md)): ten sessions
@@ -36,11 +77,22 @@ node scripts/judge-vs-outcome.mjs examples/run-report
 ```
 judge vs anchored outcome · 1 run(s) read, 0 counted · rated high = judge success
 
-run                   date        judge model   sessions  anchored outcome  judged  rated high  of those, outcome failed  counted
-run_ozsunqg7j34l56uj  2026-10-18  fake/model-1  10        5                 0       0           0                         no (scripted judge)
-total counted                                   0         0                 0       0           0
+run                   date        judge model   sessions  anchored outcome  judged  rated high  of those, outcome failed (floor)  counted
+run_ozsunqg7j34l56uj  2026-10-18  fake/model-1  10        5                 0       0           0                                 no (scripted judge)
+total counted                                   0         0                 0       0           0 (floor)
 
 outcome check failed on rated-high work: undefined (0 of 0). No sample: no counted session carries a judgement beside an anchored outcome.
+```
+
+The scripted run's cell carries no label because it is not a figure: that run is kept out of the
+total. With sessions to count, the lines under the table read like this (from the constructed
+sessions in the script's tests, which are not measurements):
+
+```
+outcome check failed on rated-high work, floor: 2 of 4 (floor 50.0%, 95% Wilson interval of the floor 15.0%–85.0%), runs dated 2026-01-02
+floor: the judge was shown the outcome before it ruled, so a judge that had not seen it would have been overruled at least this often.
+Small sample: 4 rated-high session(s), under 30. Quote the counts, with the word floor, not the rate.
+the other direction, floor for the same reason: 1 of 2 session(s) the judge did not rate high passed the outcome check
 ```
 
 ## The two graders
@@ -86,8 +138,15 @@ wrote them. Given an output directory it reads every `run_*` directory under it.
    (sessions the judge did not rate high that passed the check). Over an empty set the share
    prints as `undefined (0 of 0)`, never `0%`. Under 30 rated-high sessions the output says
    `Small sample` and asks the reader to quote the counts, not the rate.
+6. **The label.** The disagreement count, its share, the interval and the reverse cell are each
+   printed with `floor`. The interval is the sampling interval of the floor itself: it says how
+   well the informed judge's share is known, and says nothing about how far a blind judge's share
+   lies above it. The reverse cell is a floor on the same assumption: a judge told the check
+   passed will rarely rate the session low.
 
-`--json` prints the same counts as data. The script needs only Node; its tests
+`--json` prints the same counts as data, with `bound`, `judgeSawOutcome` and `boundReason`. The
+script cannot tell from a recorded run what the judge was shown; `judgeSawOutcome` states what the
+engine in this repository does, which is to pass every session's outcome to the judge. The script needs only Node; its tests
 (`node --test scripts/judge-vs-outcome.test.mjs`) build run directories with constructed sessions
 to check the counting and are not measurements.
 
@@ -97,7 +156,7 @@ to check the counting and are not measurements.
   `SESSION ENDED: <outcome> (<reason>)` whenever the session has an outcome by then
   (`buildJudgeMessage`). A judge that is told the check failed will rarely call the session a
   success, so a count taken this way is a floor on how often an uninformed judge would have been
-  overruled. tacendaspace's test for a grader is "an outcome I didn't author": the anchored check
+  overruled, and is printed as one (see the decision above). tacendaspace's test for a grader is "an outcome I didn't author": the anchored check
   passes it, and the judge, as wired today, has read the check's answer before giving its own.
 - **The cleanest cases are `check:` scenarios whose user declared itself done.** There the state
   check runs after the user stops, and its failure reads `state check failed after the agent

@@ -1,0 +1,21 @@
+{
+  "id": "run_invented01",
+  "status": "completed",
+  "startedAt": "2026-01-14T09:00:00.000Z",
+  "config": {
+    "name": "invented-judge-overrules",
+    "scenarios": [
+      {
+        "id": "first-project",
+        "success": {
+          "type": "event",
+          "name": "project_created"
+        }
+      }
+    ],
+    "defaults": {
+      "model": "invented/user-model",
+      "judgeModel": "invented/judge-a"
+    }
+  }
+}

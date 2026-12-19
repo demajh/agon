@@ -8,6 +8,9 @@ its judge, so the count the question asks for is zero over zero, and it is repor
 below instead of as a percentage. What does exist is the method and a script that applies it to
 any recorded run, so the table can be filled in from runs of your own.
 
+Both directions by period, with every change to the judge dated beside them, are in
+[judge-overrules.md](judge-overrules.md).
+
 ## The table
 
 | | Count |

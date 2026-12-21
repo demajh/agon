@@ -9,6 +9,9 @@
 //
 // The default ledger directory in local mode is `.agon/ledger`, next to the output directory's
 // parent. Reads the JSONL directly, without the Zod schema, so the script has no dependencies.
+//
+// Entries are ordered by the instant their `at` names, not by its text: `at` may carry an offset
+// or a fractional second, and a hand-written row often does. Equal instants keep file order.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
@@ -22,6 +25,17 @@ function ledgerFiles(target) {
       .sort()
       .map((n) => join(target, n));
   return [target];
+}
+
+// An ISO 8601 date-time with Z or a numeric offset, the shape TimestampSchema accepts. Date.parse
+// alone would also take "Dec 20 2026" and read it in the local time zone.
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i;
+
+/** Epoch milliseconds of an `at`, or undefined when it does not name one instant. */
+function instant(at) {
+  if (!ISO_INSTANT.test(at)) return undefined;
+  const ms = Date.parse(at);
+  return Number.isNaN(ms) ? undefined : ms;
 }
 
 function readEntries(file) {
@@ -38,14 +52,27 @@ function readEntries(file) {
       for (const field of ['sampleHash', 'runId', 'variantKey', 'role', 'event', 'at'])
         if (typeof entry[field] !== 'string')
           throw new Error(`${file}:${i + 1}: ledger entry without "${field}"`);
-      return entry;
+      const ms = instant(entry.at);
+      if (ms === undefined)
+        throw new Error(
+          `${file}:${i + 1}: "at" is not an ISO 8601 time with Z or an offset: ${entry.at}`,
+        );
+      return { entry, ms, line: i };
     });
+}
+
+/**
+ * Oldest first by instant, file order on a tie. Comparing the strings (a.at.localeCompare(b.at))
+ * puts "05:00:00Z" after "05:00:00.500Z" and "00:01:00-05:00" before "05:00:00Z".
+ */
+function chronological(rows) {
+  return [...rows].sort((a, b) => a.ms - b.ms || a.line - b.line).map((r) => r.entry);
 }
 
 /** One slot per (run, variant key), closed by the last completed/discarded/voided entry. */
 function slots(entries) {
   const byKey = new Map();
-  for (const e of [...entries].sort((a, b) => a.at.localeCompare(b.at))) {
+  for (const e of entries) {
     const id = `${e.runId} ${e.variantKey}`;
     let slot = byKey.get(id);
     if (slot === undefined) {
@@ -86,7 +113,7 @@ function count(slotList) {
 }
 
 function summarize(file) {
-  const entries = readEntries(file);
+  const entries = chronological(readEntries(file));
   const all = slots(entries);
   const roles = {};
   for (const role of ['treatment', 'control'])

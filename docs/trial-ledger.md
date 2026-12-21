@@ -162,6 +162,19 @@ were promised.
   per role, lists the open slots and any voids with their reason and signer, and takes `--json`.
   It reads the JSONL directly and accepts `voided` rows, so it is ready for them; against any
   ledger Agon has written it shows the column at 0 with a note saying why.
+- "The last closing entry" means the last in time, so ledger-counts orders entries by the instant
+  each `at` names: it parses `at` to epoch milliseconds, keeps file order between equal instants,
+  and refuses a file with an `at` that is not an ISO 8601 time with `Z` or an offset (the shape
+  `TimestampSchema` accepts). canaryseal reported the ordering it replaced, `a.at.localeCompare(b.at)`:
+  `"2026-12-20T05:00:00Z".localeCompare("2026-12-20T05:00:00.500Z") === 1`, and
+  `2026-12-20T00:01:00-05:00` (05:01 UTC) sorts as text before `2026-12-20T05:00:00Z`, so a void
+  or discard written later could be read before the row it supersedes. Rows Agon writes cannot
+  disagree this way, since every `at` comes from `nowIso()` (`new Date().toISOString()`, always
+  milliseconds and `Z`); a row written by hand can. `node --test scripts/ledger-counts.test.mjs`
+  runs both reported cases. `summarizeLedger` in `packages/spec/src/ledger.ts`, behind
+  `agon ledger`'s last event and discarded flag per variant, still compares the strings, so against
+  a hand-written row with an offset or a different fraction those two columns can name an earlier
+  entry than ledger-counts does.
 
 `examples/ledger/` holds a hand-written ledger of one sample that three runs evaluated against:
 one run that completed and was promoted, one whose redeploy failed every session, and one that

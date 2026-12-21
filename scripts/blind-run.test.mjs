@@ -1,8 +1,10 @@
 // Exercises scripts/blind-run.mjs: a commitment read from a result.json the real CLI wrote (fake
 // LLM and adapter, then `agon compare`), the refusals, and the two sets under examples/blind-run.
 // Needs `pnpm build` and `uv sync --project packages/stats` first; run with
-// `node --test scripts/blind-run.test.mjs`.
+// `node --test scripts/blind-run.test.mjs`. The draw tests at the end need no build:
+// `node --test --test-name-pattern=draw scripts/blind-run.test.mjs`.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import {
   appendFileSync,
@@ -244,5 +246,164 @@ describe('scripts/blind-run.mjs', () => {
       assert.equal(row.p.toFixed(3), o.postedP.toFixed(3), o.test);
       assert.equal(row.real, 'flat');
     }
+  });
+});
+
+// The draw needs no build: a pool sealed before the window opens, a row that arrives after it.
+describe('scripts/blind-run.mjs draw', () => {
+  const OWNER_SEED = 'owner-seed-7c1e94a2b5';
+  const FORECASTER_SEED = 'forecaster-seed-30d8e6f1';
+  const IDS = ['bb-01', 'bb-02', 'bb-03', 'hh-01', 'hh-02', 'hh-03'];
+  const digest = (text) => createHash('sha256').update(text).digest('hex');
+  const outcomeOf = (id) => ({
+    test: id,
+    nonce: `${NONCE}${id}`,
+    control: { visitors: 3000, conversions: 90 },
+    treatment: { visitors: 3000, conversions: 130 },
+  });
+
+  /** Six sealed tests and a draw of three, sealed before any call. */
+  function sealedPool(dir) {
+    mkdirSync(dir, { recursive: true });
+    const priv = join(dir, 'private.jsonl');
+    writeFileSync(priv, IDS.map((id) => `${JSON.stringify(outcomeOf(id))}\n`).join(''));
+    const seals = blind(['seal', priv])
+      .stdout.trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    writeFileSync(join(dir, 'protocol.json'), JSON.stringify({ set: 'draw-set', alpha: 0.05 }));
+    writeFileSync(
+      join(dir, 'tests.jsonl'),
+      seals.map((s) => `${JSON.stringify({ ...s, kind: 'buy_box' })}\n`).join(''),
+    );
+    const sealed = blind([
+      'draw-seal',
+      dir,
+      '--take',
+      '3',
+      '--seed-digest',
+      digest(OWNER_SEED),
+      '--seed-digest',
+      digest(FORECASTER_SEED),
+      '--json',
+    ]);
+    assert.equal(sealed.code, 0, sealed.text);
+    return JSON.parse(sealed.stdout);
+  }
+
+  function revealSeeds(dir) {
+    const r = blind([
+      'draw-reveal',
+      dir,
+      '--seed',
+      OWNER_SEED,
+      '--seed',
+      FORECASTER_SEED,
+      '--json',
+    ]);
+    assert.equal(r.code, 0, r.text);
+    return JSON.parse(r.stdout);
+  }
+
+  it('does not move the draw for a row added after the seal, and lists it as late', () => {
+    const root = mkdtempSync(join(tmpdir(), 'agon-draw-'));
+    const plain = join(root, 'plain');
+    const added = join(root, 'added');
+    const sealedPlain = sealedPool(plain);
+    const sealedAdded = sealedPool(added);
+    assert.equal(sealedAdded.poolSha256, sealedPlain.poolSha256);
+
+    // After the seal: one new row at the top and the rest reversed.
+    const late = { id: 'aa-00', kind: 'buy_box', seal: digest('late') };
+    const rows = readFileSync(join(added, 'tests.jsonl'), 'utf8').trim().split('\n').reverse();
+    writeFileSync(join(added, 'tests.jsonl'), [JSON.stringify(late), ...rows].join('\n') + '\n');
+
+    const refused = blind(['commit', added, 'aa-00', '--verdict', 'ship']);
+    assert.equal(refused.code, 2);
+    assert.match(refused.stderr, /queued for the next round/);
+
+    const drawPlain = revealSeeds(plain);
+    const drawAdded = revealSeeds(added);
+    assert.equal(drawPlain.drawn.length, 3);
+    assert.deepEqual(drawAdded.drawn, drawPlain.drawn);
+    assert.ok(!drawAdded.drawn.includes('aa-00'));
+    assert.deepEqual(drawPlain.late, []);
+    assert.deepEqual(drawAdded.late, ['aa-00']);
+    assert.match(
+      blind(['score', added]).stdout,
+      /late arrivals, outside this draw and queued for the next round: aa-00/,
+    );
+    const report = JSON.parse(blind(['score', added, '--json']).stdout);
+    assert.equal(report.draw.poolSha256, sealedPlain.poolSha256);
+    assert.equal(report.rows.find((r) => r.test === 'aa-00').status, 'late_arrival');
+  });
+
+  it('scores only the drawn tests, and only once the seeds are shown', () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'agon-draw-')), 'set');
+    sealedPool(dir);
+    for (const id of IDS) assert.equal(blind(['commit', dir, id, '--verdict', 'ship']).code, 0, id);
+    const head = blind(['head', dir]).stdout.trim();
+    const revealedAt = new Date(Date.now() + 60_000).toISOString();
+    for (const id of IDS) reveal(dir, outcomeOf(id), { revealedAt, sawHead: head });
+
+    const before = JSON.parse(blind(['score', dir, '--json']).stdout);
+    assert.ok(before.rows.every((r) => r.status === 'draw_unrevealed'));
+    assert.equal(before.groups.at(-1).hitRate, null);
+
+    const { drawn } = revealSeeds(dir);
+    const after = JSON.parse(blind(['score', dir, '--json']).stdout);
+    for (const r of after.rows)
+      assert.equal(r.status, drawn.includes(r.test) ? 'scored' : 'not_drawn', r.test);
+    assert.equal(after.groups.at(-1).scored, 3);
+    assert.match(blind(['commit', dir, IDS[0], '--verdict', 'kill']).stderr, /draw is revealed/);
+  });
+
+  it('refuses a late seal, a wrong seed, and a pool edited after the seal', () => {
+    const root = mkdtempSync(join(tmpdir(), 'agon-draw-'));
+    const [flat] = makeSet(join(root, 'opened'));
+    assert.equal(blind(['commit', join(root, 'opened'), flat.test, '--verdict', 'ship']).code, 0);
+    const lateSeal = blind([
+      'draw-seal',
+      join(root, 'opened'),
+      '--take',
+      '1',
+      '--seed-digest',
+      digest(OWNER_SEED),
+    ]);
+    assert.equal(lateSeal.code, 2);
+    assert.match(lateSeal.stderr, /before the first call/);
+
+    const dir = join(root, 'edited');
+    sealedPool(dir);
+    const wrong = blind(['draw-reveal', dir, '--seed', FORECASTER_SEED, '--seed', OWNER_SEED]);
+    assert.equal(wrong.code, 2);
+    assert.match(wrong.stderr, /does not hash/);
+
+    const path = join(dir, 'draw.json');
+    const draw = JSON.parse(readFileSync(path, 'utf8'));
+    writeFileSync(path, JSON.stringify({ ...draw, pool: [...draw.pool, 'zz-99'] }));
+    const edited = blind(['score', dir]);
+    assert.equal(edited.code, 2);
+    assert.match(edited.stderr, /pool was changed after it was sealed/);
+  });
+
+  it('does not score a commitment made under another draw.json', () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'agon-draw-')), 'set');
+    const sealed = sealedPool(dir);
+    assert.equal(blind(['commit', dir, IDS[0], '--verdict', 'ship']).code, 0);
+    // A self-consistent draw.json written over the sealed one: take 6 so every test is drawn.
+    const rule = { ...sealed.rule, take: 6 };
+    const { drawDigest: _d, ...rest } = sealed;
+    const canonicalRule = `{${Object.keys(rule)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${JSON.stringify(rule[k])}`)
+      .join(',')}}`;
+    writeFileSync(
+      join(dir, 'draw.json'),
+      JSON.stringify({ ...rest, rule, ruleSha256: digest(canonicalRule) }),
+    );
+    revealSeeds(dir);
+    const report = JSON.parse(blind(['score', dir, '--json']).stdout);
+    assert.equal(report.rows[0].status, 'draw_changed');
   });
 });

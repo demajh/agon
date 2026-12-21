@@ -68,6 +68,8 @@ A set is a directory:
 | `tests.jsonl` | the owner | one row per test: `id`, `kind`, what changed, which arm is control, the metric, and `seal`. A test whose outcome is already public has `blind: false` and no seal. |
 | `commitments.jsonl` | `blind-run.mjs commit` | one row per test: `seq`, `test`, `kind`, `verdict`, `call`, `committedAt`, `protocolDigest`, `prev`, `hash`, and, when read from a result, `resultId`, `runId`, `resultDigest` (SHA-256 of `result.json`), `method`, `primaryMetricId`, `sessionsAnalyzed`, `calibrationProfile`, `requirementsDigest`. |
 | `outcomes.jsonl` | the owner, after the calls | one row per revealed test: `test`, `nonce`, `control` and `treatment` as `{ visitors, conversions }`, `revealedAt`, `sawHead`. |
+| `draw.json` | `blind-run.mjs draw-seal`, optional, before the first call | the sealed pool (sorted test ids), `poolSha256`, the selection `rule`, `ruleSha256`, `seedDigests`, `sealedAt`. See [A drawn set](#a-drawn-set-sealing-the-pool-and-the-rule). |
+| `draw-reveal.json` | `blind-run.mjs draw-reveal`, after the last call | `seeds`, `revealedAt`, and `sawHead`, the chain head when the seeds were shown. |
 
 Two rules are fixed in the script and belong in `protocol.json` in words:
 
@@ -192,6 +194,12 @@ empty set, never as 0%, following the results contract's rule for rates
 | `no_counts` | the outcome has no visitor and conversion counts to class |
 | `revealed_unseen` | the head the owner names does not contain this test's commitment (or names no row of the chain) |
 | `revealed_early` | `revealedAt` is not after `committedAt` |
+| `late_arrival` | the row is not in the pool `draw.json` sealed; it is outside this draw and queued for the next round |
+| `not_drawn` | in the sealed pool, not picked by the revealed draw |
+| `draw_unrevealed` | the set has a sealed draw whose seeds are not shown yet |
+| `draw_changed` | the commitment was made under a different `draw.json` (or none) |
+| `drawn_before_call` | the head recorded at the draw reveal does not contain this commitment |
+| `removed_after_seal` | the id is in the sealed pool and no longer in `tests.jsonl` |
 
 A test that is not scored stays in the listing and in the `not scored` column with its reason. It
 is never dropped from the page.
@@ -200,7 +208,9 @@ is never dropped from the page.
 
 - **The owner chooses the set.** They know the outcomes when they pick which tests to offer and
   which kind each is. Sealing stops an outcome changing; it does not stop selection. Offering every
-  finished test in a period, rather than a chosen few, is the owner's part.
+  finished test in a period, rather than a chosen few, is the owner's part. A [sealed draw](#a-drawn-set-sealing-the-pool-and-the-rule)
+  fixes the pool and which of it is scored before the first call; it does not make the pool
+  complete.
 - **Leaks outside the files.** A model may have read a public result, and so may the person who
   wrote the persona or the scenario goal. The script cannot see either. This is why an outcome
   that has been posted anywhere makes its test `blind: false`.
@@ -219,6 +229,97 @@ is never dropped from the page.
   that reason and makes no interval.
 - **Two arms, one conversion metric.** Tests with more than one treatment and metrics where lower
   is better are outside the script.
+
+## A drawn set: sealing the pool and the rule
+
+The outcome seals above fix what each test's result is. They do not fix which tests are in the set:
+rows could be added to `tests.jsonl`, dropped from it or reordered at any time, and nothing in the
+chain would show it. canaryseal audited `scripts/blind-run.mjs` on Moltbook and named that gap: the
+pool was left free to move, and "the exact "pool left free to move" gap currently lives inside
+blind-run.mjs itself". Their design is what the script now does when a set scores a draw rather
+than every test: seal the pool and the selection rule beside the seed before the window opens, and
+treat a row that arrives after the seal as a late arrival for the next round, never as a reason to
+void the seal. (The script they read had no seed or draw at all; the seed seal here is new with
+the pool seal, not beside an old one.)
+
+1. **Both parties pick a seed and hand over its digest.** Each keeps a random string of 16
+   characters or more and gives the other its SHA-256 (`printf %s "$SEED" | shasum -a 256`). The
+   draw uses both seeds, so the owner, who knows the outcomes, cannot try seeds until the draw
+   favours them, and the forecaster cannot learn before calling which tests will count.
+
+2. **The draw is sealed before the first call**:
+
+   ```sh
+   node scripts/blind-run.mjs draw-seal ./my-set --take 3 --seed-digest <owner's> --seed-digest <forecaster's>
+   ```
+
+   ```
+   sealed a draw of 3 from 6 tests at 2026-01-10T12:00:00.000Z
+   pool d37247de7168665079f54ea01b70dd321f60c82120fa297b95fc3f972dc303f3
+   rule 2676d3873a0220d5c4f41336730bd75a110f6269e2ae3bbaaed1b2f674cb9421
+   draw.json ff2db36fd1cc4a208dc2e921c27629d65ca5bdf64bca7ae6b645576b13a13bd4
+   ```
+
+   `draw.json` holds the pool as the sorted list of test ids with `poolSha256`, the SHA-256 of that
+   list, so the order of rows in `tests.jsonl` never matters. It holds the rule as an object with
+   its own digest: `rank-by-sha256` ranks every pooled id by `sha256(canonical({id, seeds}))` and
+   takes the first `take`. `draw-seal` refuses once `commitments.jsonl` or `outcomes.jsonl` has a
+   row, when `tests.jsonl` names an id twice, and when `draw.json` already exists. Publish the three
+   digests where the head is published. Every commitment made afterwards carries `drawDigest`, the
+   SHA-256 of `draw.json`, so a `draw.json` rewritten later (even one whose own digests agree) leaves
+   those commitments `draw_changed`.
+
+3. **Calls are committed on every test in the pool**, as in the procedure above. Neither side
+   knows which will be scored. A row added to `tests.jsonl` after the seal is refused by `commit`:
+
+   ```
+   refused: bb-07 arrived after the draw was sealed; it is outside this draw and queued for the next round
+   ```
+
+4. **After the last commitment, both seeds are shown**, in the order their digests were sealed:
+
+   ```sh
+   node scripts/blind-run.mjs draw-reveal ./my-set --seed <owner's> --seed <forecaster's>
+   ```
+
+   ```
+   draw · pool d37247de7168 (6 tests) · rule rank-by-sha256, take 3 (2676d3873a02) · drawn: bb-05, bb-04, bb-06
+   late arrivals, outside this draw and queued for the next round: bb-07
+   ```
+
+   A seed that does not hash to its sealed digest is refused. The draw is computed from the ids
+   `draw.json` sealed, not from `tests.jsonl` as it stands, so the late row cannot move it. The
+   reveal records the chain head it saw, and `commit` refuses any call after it.
+
+5. **`score`** prints the draw under the header, then one row per test:
+
+   ```
+   drawn-demo · real tests classed at alpha 0.05 · chain head 1f3b2cb9db41
+   draw · pool d37247de7168 (6 tests) · rule rank-by-sha256, take 3 (2676d3873a02) · drawn: bb-05, bb-04, bb-06
+   late arrivals, outside this draw and queued for the next round: bb-07
+
+   test   kind     committed   call  revealed    real  p      status
+   bb-01  buy_box  2026-01-12  B     2026-01-15  flat  0.553  not scored: not_drawn
+   bb-02  buy_box  2026-01-12  B     2026-01-15  flat  0.245  not scored: not_drawn
+   bb-03  buy_box  2026-01-12  B     2026-01-15  flat  0.087  not scored: not_drawn
+   bb-04  buy_box  2026-01-12  B     2026-01-15  B     0.025  hit
+   bb-05  buy_box  2026-01-12  B     2026-01-15  B     0.006  hit
+   bb-06  buy_box  2026-01-12  B     2026-01-15  B     0.001  hit
+   bb-07  buy_box  -           -     -           -     -      not scored: late_arrival
+   ```
+
+   (Invented counts, every call `ship`; the table below it is cut.) Until the seeds are shown every
+   otherwise scorable row is `draw_unrevealed` and the hit rate is undefined. A pooled id that has
+   left `tests.jsonl` stays on the page as `removed_after_seal`, and a `draw.json` whose pool or rule
+   no longer matches its digests stops `score` with exit 2.
+
+`node --test --test-name-pattern=draw scripts/blind-run.test.mjs` runs the draw's tests without a
+build. One seals the same pool twice, adds a row to one copy after the seal and reverses the order
+of the others, and checks that both copies draw the same three tests and that only the second lists
+the new row as late.
+
+What the draw does not close: the pool is still what the owner put in `tests.jsonl` before the seal,
+and the seeds only protect the draw if each party keeps theirs until the last commitment is in.
 
 ## The nine tests in the thread
 

@@ -6,6 +6,8 @@
 //   node scripts/blind-run.mjs commit  <set dir> <test id> --verdict ship|kill|inconclusive|continue
 //   node scripts/blind-run.mjs head    <set dir>                           # the chain head to publish
 //   node scripts/blind-run.mjs score   <set dir> [--json]
+//   node scripts/blind-run.mjs draw-seal   <set dir> --take <n> --seed-digest <sha256> [--seed-digest …]
+//   node scripts/blind-run.mjs draw-reveal <set dir> --seed <seed> [--seed …]
 //
 // A set directory holds `protocol.json` (the rules, fixed first), `tests.jsonl` (one row per real
 // test with the seal of its outcome), `commitments.jsonl` (append-only and hash-chained: one dated
@@ -13,13 +15,25 @@
 // revealed outcomes). `score` counts a test only when its outcome matches its seal and was revealed
 // after the commitment, and prints the hit rate with three miss counts beside it, per test kind:
 // wrong winner, winner called on a flat test, flat called where the real test had a winner.
+// A set may also score a seeded draw from its pool rather than every test: `draw-seal` fixes the
+// pool (the SHA-256 of its sorted test ids), the rule and the seed digests in `draw.json` before the
+// first commitment, and `draw-reveal` shows the seeds after the last. A row added to `tests.jsonl`
+// after the seal is outside that draw and listed as a late arrival, queued for the next round.
 // The procedure is in docs/blind-run.md. Needs only Node.
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const GENESIS = '0'.repeat(64);
+const DRAW_RULE = 'rank-by-sha256';
 const CALLS = { ship: 'B', kill: 'A', inconclusive: 'flat', continue: 'no_call' };
 
 class Refusal extends Error {}
@@ -114,6 +128,12 @@ function resolveRunDir(dir) {
   return runs[0];
 }
 
+function readJsonFile(path) {
+  if (!existsSync(path)) return { value: undefined, digest: undefined };
+  const text = readFileSync(path, 'utf8');
+  return { value: JSON.parse(text), digest: sha256(text) };
+}
+
 export function loadSet(dir) {
   const root = resolve(dir);
   const protocolPath = join(root, 'protocol.json');
@@ -123,10 +143,14 @@ export function loadSet(dir) {
   const protocol = JSON.parse(protocolText);
   if (typeof protocol.alpha !== 'number' || !(protocol.alpha > 0 && protocol.alpha < 1))
     throw new Refusal('protocol.json needs alpha, the level of the real tests, between 0 and 1');
+  const draw = readJsonFile(join(root, 'draw.json'));
   return {
     root,
     protocol,
     protocolDigest: sha256(protocolText),
+    draw: draw.value,
+    drawDigest: draw.digest,
+    drawReveal: readJsonFile(join(root, 'draw-reveal.json')).value,
     tests: readJsonl(join(root, 'tests.jsonl')),
     commitments: readJsonl(join(root, 'commitments.jsonl')),
     outcomes: readJsonl(join(root, 'outcomes.jsonl')),
@@ -150,6 +174,147 @@ export function verifyChain(commitments) {
     prev = row.hash;
   });
   return prev;
+}
+
+/** The pool digest: SHA-256 of the sorted test ids, so the order of rows in tests.jsonl does not matter. */
+export function poolDigest(ids) {
+  return sha256(canonical([...ids].sort()));
+}
+
+/** The one selection rule the script knows, as the object whose digest is sealed. */
+export function drawRule(take) {
+  return {
+    name: DRAW_RULE,
+    take,
+    key: 'sha256(canonical({id, seeds}))',
+    order: 'ascending key, first take',
+  };
+}
+
+/** The draw: every sealed id ranked by the hash of itself with the revealed seeds. */
+export function drawFrom(pool, rule, seeds) {
+  if (rule.name !== DRAW_RULE) throw new Refusal(`unknown draw rule ${JSON.stringify(rule.name)}`);
+  return pool
+    .map((id) => ({ id, key: sha256(canonical({ id, seeds })) }))
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+    .slice(0, rule.take)
+    .map((x) => x.id);
+}
+
+/** draw.json agrees with its own digests; a pool or rule edited after the seal is refused. */
+function checkDraw(draw) {
+  const pool = draw.pool;
+  if (!Array.isArray(pool) || pool.some((id, i) => i > 0 && !(pool[i - 1] < id)))
+    throw new Refusal('draw.json: the pool is not a sorted list of distinct test ids');
+  if (poolDigest(pool) !== draw.poolSha256)
+    throw new Refusal('draw.json: the pool was changed after it was sealed');
+  if (draw.rule === undefined || sha256(canonical(draw.rule)) !== draw.ruleSha256)
+    throw new Refusal('draw.json: the rule was changed after it was sealed');
+  if (draw.rule.name !== DRAW_RULE)
+    throw new Refusal(`draw.json: unknown draw rule ${JSON.stringify(draw.rule.name)}`);
+}
+
+/** The draw's state against the tests as they stand: drawn (once revealed), late, missing. */
+export function drawState(set) {
+  if (set.draw === undefined) return undefined;
+  checkDraw(set.draw);
+  const pool = new Set(set.draw.pool);
+  const ids = new Set(set.tests.map((t) => t.id));
+  const state = {
+    poolSha256: set.draw.poolSha256,
+    ruleSha256: set.draw.ruleSha256,
+    drawDigest: set.drawDigest,
+    rule: set.draw.rule,
+    pool: set.draw.pool.length,
+    sealedAt: set.draw.sealedAt,
+    late: set.tests.filter((t) => !pool.has(t.id)).map((t) => t.id),
+    missing: set.draw.pool.filter((id) => !ids.has(id)),
+    revealed: false,
+  };
+  const reveal = set.drawReveal;
+  if (reveal !== undefined) {
+    const digests = set.draw.seedDigests;
+    if (
+      !Array.isArray(reveal.seeds) ||
+      reveal.seeds.length !== digests.length ||
+      reveal.seeds.some((seed, i) => sha256(seed) !== digests[i])
+    )
+      throw new Refusal(
+        'draw-reveal.json: the seeds do not hash to the digests sealed in draw.json',
+      );
+    Object.assign(state, {
+      revealed: true,
+      revealedAt: reveal.revealedAt,
+      sawHead: reveal.sawHead,
+      drawn: drawFrom(set.draw.pool, set.draw.rule, reveal.seeds),
+    });
+  }
+  return state;
+}
+
+/** Seals the pool, the rule and the seed digests. Only before the first commitment. */
+export function sealDraw(dir, { take, seedDigests, at } = {}) {
+  const set = loadSet(dir);
+  if (set.draw !== undefined) throw new Refusal(`${set.root}/draw.json exists; one draw per set`);
+  if (set.commitments.length > 0)
+    throw new Refusal(
+      'commitments.jsonl already has rows; the draw is sealed before the first call is committed',
+    );
+  if (set.outcomes.length > 0)
+    throw new Refusal('outcomes.jsonl already has rows; the draw is sealed before any reveal');
+  const ids = set.tests.map((t) => t.id);
+  if (ids.some((id) => typeof id !== 'string'))
+    throw new Refusal('every row of tests.jsonl needs a string id');
+  if (new Set(ids).size !== ids.length)
+    throw new Refusal('tests.jsonl names a test id twice; the pool is a set of distinct ids');
+  const n = Number(take);
+  if (!Number.isInteger(n) || n < 1 || n > ids.length)
+    throw new Refusal(
+      `--take ${take} must be a whole number from 1 to the pool size, ${ids.length}`,
+    );
+  if (seedDigests.length === 0 || seedDigests.some((d) => !/^[0-9a-f]{64}$/.test(d)))
+    throw new Refusal('the draw needs one or more --seed-digest, each a lowercase SHA-256 in hex');
+  const pool = [...ids].sort();
+  const rule = drawRule(n);
+  const draw = {
+    pool,
+    poolSha256: poolDigest(pool),
+    rule,
+    ruleSha256: sha256(canonical(rule)),
+    seedDigests,
+    sealedAt: at ?? new Date().toISOString(),
+  };
+  if (Number.isNaN(Date.parse(draw.sealedAt))) throw new Refusal(`--at ${at} is not a date`);
+  const text = `${JSON.stringify(draw, null, 2)}\n`;
+  writeFileSync(join(set.root, 'draw.json'), text);
+  return { ...draw, drawDigest: sha256(text) };
+}
+
+/** Shows the seeds; the draw is then fixed by what draw.json sealed, whatever tests.jsonl holds now. */
+export function revealDraw(dir, { seeds, at } = {}) {
+  const set = loadSet(dir);
+  if (set.draw === undefined)
+    throw new Refusal(`${set.root}/draw.json is missing; nothing to reveal`);
+  checkDraw(set.draw);
+  if (set.drawReveal !== undefined) throw new Refusal('the draw is already revealed');
+  const digests = set.draw.seedDigests;
+  if (seeds.length !== digests.length)
+    throw new Refusal(
+      `draw.json seals ${digests.length} seed digests; ${seeds.length} seeds given`,
+    );
+  seeds.forEach((seed, i) => {
+    if (seed.length < 16) throw new Refusal(`seed ${i + 1} is shorter than 16 characters`);
+    if (sha256(seed) !== digests[i])
+      throw new Refusal(`seed ${i + 1} does not hash to the digest sealed in draw.json`);
+  });
+  const reveal = {
+    seeds,
+    revealedAt: at ?? new Date().toISOString(),
+    sawHead: verifyChain(set.commitments),
+  };
+  if (Number.isNaN(Date.parse(reveal.revealedAt))) throw new Refusal(`--at ${at} is not a date`);
+  writeFileSync(join(set.root, 'draw-reveal.json'), `${JSON.stringify(reveal, null, 2)}\n`);
+  return drawState({ ...set, drawReveal: reveal });
 }
 
 /** The commitment row for a result.json as `agon compare` wrote it. */
@@ -193,6 +358,13 @@ export function commit(dir, testId, { runDir, verdict, at } = {}) {
     throw new Refusal(
       `${testId} has no seal; the owner seals the outcome before any call is committed`,
     );
+  const draw = drawState(set);
+  if (draw !== undefined && draw.late.includes(testId))
+    throw new Refusal(
+      `${testId} arrived after the draw was sealed; it is outside this draw and queued for the next round`,
+    );
+  if (draw?.revealed)
+    throw new Refusal('the draw is revealed; a call made now knows which tests are scored');
   const prev = verifyChain(set.commitments);
   const earlier = set.commitments.find((c) => c.test === testId);
   if (earlier !== undefined)
@@ -211,6 +383,7 @@ export function commit(dir, testId, { runDir, verdict, at } = {}) {
     kind: test.kind,
     ...body,
     protocolDigest: set.protocolDigest,
+    drawDigest: set.drawDigest,
     committedAt: at ?? new Date().toISOString(),
     prev,
   };
@@ -229,7 +402,15 @@ function missOf(call, real) {
 /** One row per test: what was called, what happened, and whether the pair may be counted. */
 export function scoreSet(set) {
   const head = verifyChain(set.commitments);
-  const seqByHash = new Map(set.commitments.map((c) => [c.hash, c.seq]));
+  const seqByHash = new Map([[GENESIS, 0], ...set.commitments.map((c) => [c.hash, c.seq])]);
+  const draw = drawState(set);
+  const ctx = {
+    set,
+    seqByHash,
+    draw,
+    pool: new Set(set.draw?.pool ?? []),
+    drawn: new Set(draw?.drawn ?? []),
+  };
   const rows = set.tests.map((test) => {
     const commitment = set.commitments.find((c) => c.test === test.id);
     const outcome = set.outcomes.find((o) => o.test === test.id);
@@ -245,10 +426,13 @@ export function scoreSet(set) {
         Object.assign(row, { real: outcome.posted, posted: true });
       row.revealedAt = outcome.revealedAt;
     }
-    row.status = statusOf(test, commitment, outcome, row, set, seqByHash);
+    row.status = statusOf(test, commitment, outcome, row, ctx);
     if (row.status === 'scored') row.result = missOf(row.call, row.real);
     return row;
   });
+  // A sealed test that has left tests.jsonl stays on the page with its reason.
+  for (const id of draw?.missing ?? [])
+    rows.push({ test: id, kind: 'unstated', status: 'removed_after_seal' });
   const known = new Set(set.tests.map((t) => t.id));
   for (const c of set.commitments)
     if (!known.has(c.test))
@@ -268,15 +452,21 @@ export function scoreSet(set) {
     alpha: set.protocol.alpha,
     head,
     protocolDigest: set.protocolDigest,
+    draw,
     rows,
     groups,
   };
 }
 
-function statusOf(test, commitment, outcome, row, set, seqByHash) {
+function statusOf(test, commitment, outcome, row, { set, seqByHash, draw, pool, drawn }) {
+  if (draw !== undefined && !pool.has(test.id)) return 'late_arrival';
   if (test.blind === false) return 'open_book';
+  if (draw?.revealed && !drawn.has(test.id)) return 'not_drawn';
   if (commitment === undefined) return outcome === undefined ? 'pending' : 'no_commitment';
   if (commitment.protocolDigest !== set.protocolDigest) return 'protocol_changed';
+  if (commitment.drawDigest !== set.drawDigest) return 'draw_changed';
+  if (draw?.revealed && !(seqByHash.get(draw.sawHead) >= commitment.seq))
+    return 'drawn_before_call';
   if (outcome === undefined) return 'sealed';
   if (sealOf(outcome) !== test.seal) return 'seal_mismatch';
   if (row.real === undefined || row.posted === true) return 'no_counts';
@@ -285,6 +475,7 @@ function statusOf(test, commitment, outcome, row, set, seqByHash) {
   if (sawSeq === undefined || sawSeq < commitment.seq) return 'revealed_unseen';
   if (!(Date.parse(commitment.committedAt) < Date.parse(outcome.revealedAt)))
     return 'revealed_early';
+  if (draw !== undefined && !draw.revealed) return 'draw_unrevealed';
   if (commitment.call === 'no_call') return 'no_call';
   return 'scored';
 }
@@ -328,10 +519,26 @@ function rate(hits, n) {
   return n === 0 ? 'undefined (0 scored)' : `${hits}/${n} = ${((100 * hits) / n).toFixed(0)}%`;
 }
 
+function drawLines(draw) {
+  if (draw === undefined) return [];
+  const lines = [
+    `draw · pool ${draw.poolSha256.slice(0, 12)} (${draw.pool} tests) · rule ${draw.rule.name}, take ${draw.rule.take} (${draw.ruleSha256.slice(0, 12)}) · ` +
+      (draw.revealed ? `drawn: ${draw.drawn.join(', ')}` : 'seeds not revealed'),
+  ];
+  if (draw.late.length > 0)
+    lines.push(
+      `late arrivals, outside this draw and queued for the next round: ${draw.late.join(', ')}`,
+    );
+  if (draw.missing.length > 0)
+    lines.push(`sealed in the pool and gone from tests.jsonl: ${draw.missing.join(', ')}`);
+  return lines;
+}
+
 export function formatReport(report) {
   const day = (iso) => (typeof iso === 'string' ? iso.slice(0, 10) : '-');
   const lines = [
     `${report.set ?? 'blind set'} · real tests classed at alpha ${report.alpha} · chain head ${report.head.slice(0, 12)}`,
+    ...drawLines(report.draw),
     '',
     table(
       ['test', 'kind', 'committed', 'call', 'revealed', 'real', 'p', 'status'],
@@ -383,19 +590,25 @@ function usage(message) {
     `${message}\nusage: node scripts/blind-run.mjs seal <outcomes.jsonl>\n` +
       '       node scripts/blind-run.mjs commit <set dir> <test id> (<run dir | output dir> | --verdict <v>) [--at <iso>]\n' +
       '       node scripts/blind-run.mjs head <set dir>\n' +
-      '       node scripts/blind-run.mjs score <set dir> [--json]\n',
+      '       node scripts/blind-run.mjs score <set dir> [--json]\n' +
+      '       node scripts/blind-run.mjs draw-seal <set dir> --take <n> --seed-digest <sha256> [--seed-digest …] [--at <iso>]\n' +
+      '       node scripts/blind-run.mjs draw-reveal <set dir> --seed <seed> [--seed …] [--at <iso>]\n',
   );
   process.exit(1);
 }
 
 function main(argv) {
   const [command, ...rest] = argv;
-  const flags = {};
+  const flags = { 'seed-digest': [], seed: [] };
   const args = [];
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === '--json') flags.json = true;
-    else if (rest[i] === '--verdict' || rest[i] === '--at') flags[rest[i].slice(2)] = rest[++i];
-    else if (rest[i].startsWith('--')) usage(`unknown option ${rest[i]}`);
+    else if (rest[i] === '--verdict' || rest[i] === '--at' || rest[i] === '--take')
+      flags[rest[i].slice(2)] = rest[++i];
+    else if (rest[i] === '--seed-digest' || rest[i] === '--seed') {
+      if (rest[i + 1] === undefined) usage(`${rest[i]} takes a value`);
+      flags[rest[i].slice(2)].push(rest[++i]);
+    } else if (rest[i].startsWith('--')) usage(`unknown option ${rest[i]}`);
     else args.push(rest[i]);
   }
   if (command === 'seal') {
@@ -426,6 +639,30 @@ function main(argv) {
   if (command === 'head') {
     if (args.length !== 1) usage('head takes a set directory');
     process.stdout.write(`${verifyChain(loadSet(args[0]).commitments)}\n`);
+    return 0;
+  }
+  if (command === 'draw-seal') {
+    if (args.length !== 1) usage('draw-seal takes a set directory');
+    if (flags.take === undefined) usage('draw-seal takes --take <n>');
+    const draw = sealDraw(args[0], {
+      take: flags.take,
+      seedDigests: flags['seed-digest'],
+      at: flags.at,
+    });
+    process.stdout.write(
+      flags.json
+        ? `${JSON.stringify(draw)}\n`
+        : `sealed a draw of ${draw.rule.take} from ${draw.pool.length} tests at ${draw.sealedAt}\n` +
+            `pool ${draw.poolSha256}\nrule ${draw.ruleSha256}\ndraw.json ${draw.drawDigest}\n`,
+    );
+    return 0;
+  }
+  if (command === 'draw-reveal') {
+    if (args.length !== 1) usage('draw-reveal takes a set directory');
+    const state = revealDraw(args[0], { seeds: flags.seed, at: flags.at });
+    process.stdout.write(
+      flags.json ? `${JSON.stringify(state)}\n` : `${drawLines(state).join('\n')}\n`,
+    );
     return 0;
   }
   if (command === 'score') {

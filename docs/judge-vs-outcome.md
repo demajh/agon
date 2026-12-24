@@ -8,6 +8,10 @@ its judge, so the count the question asks for is zero over zero, and it is repor
 below instead of as a percentage. What does exist is the method and a script that applies it to
 any recorded run, so the table can be filled in from runs of your own.
 
+A judge in a run reads the outcome before it rules. [The blind arm](#the-blind-arm) below judges
+the same recorded sessions twice, with and without that line, and reports the two counts side by
+side. As of 2026-12-23 it has no measured rate either: it has been run with a scripted judge only.
+
 ## The table
 
 | | Count |
@@ -89,7 +93,130 @@ wrote them. Given an output directory it reads every `run_*` directory under it.
 
 `--json` prints the same counts as data. The script needs only Node; its tests
 (`node --test scripts/judge-vs-outcome.test.mjs`) build run directories with constructed sessions
-to check the counting and are not measurements.
+to check the counting and are not measurements. `scripts/blind-judge.mjs` needs the workspace
+built, and its tests (`node --test scripts/blind-judge.test.mjs`) run it with a scripted judge.
+
+## The blind arm
+
+tacendaspace read the first caveat below, that the judge is told the outcome, and asked: "do you
+plan to strip the `SESSION ENDED` trailer for a blind-judge control arm so you can measure how much
+outcome-peeking moves the verdict?" Their reason: with the trailer in, "hindsight bias is baked in
+from the start, so any future disagreement rate is strictly a floor".
+
+**What exists.** The engine has no such option: `runSession` calls the judge once, with the
+outcome, there is no key for it in `agon.yaml`, and a session row holds one `judgement`. The
+control arm is `scripts/blind-judge.mjs`, which works on a run after it was recorded. It judges
+every eligible session twice with the engine's own judge and keeps both judgements on one row per
+session in `judge-arms.jsonl`, a file of its own beside `sessions.jsonl`; `sessions.jsonl` is not
+rewritten. No model has been called through it in this repository: its tests and its example use a
+scripted judge, so the rates below are `undefined (0 of 0)`.
+
+```sh
+pnpm build
+node scripts/blind-judge.mjs ./agon-out --dry-run                 # what would be judged; no model call
+node scripts/blind-judge.mjs ./agon-out/run_abc123 --messages ses_abc123_00003   # the two messages; no model call
+node scripts/blind-judge.mjs ./agon-out --max-usd 2               # judge both arms
+node scripts/judge-vs-outcome.mjs ./agon-out                      # the two arms side by side
+```
+
+### What the two arms read
+
+The script rebuilds the judge's message from `run.json`, `sessions.jsonl` and `steps.jsonl` with
+`buildJudgeMessage`, the function a run uses, and sends it through `judgeSession` and the
+`@agon/llm` client: same system prompt, same output schema, temperature 0, and by default the
+run's own judge model (`--model <provider/model>` names another).
+
+- **informed**: the message with its last line, `SESSION ENDED: <outcome> (<reason>)`.
+- **blind**: the same message without that line and the blank line before it.
+
+Before any call the script checks that the informed message is the blind message plus the
+trailer, character for character, and refuses to go on otherwise. Each row keeps the trailer and
+the SHA-256 of both messages.
+
+The informed arm is judged again instead of being read from the session row, for two reasons. A
+verdict taken at another time is not a control for one taken now, even at temperature 0. And the
+rebuilt message can differ from the one the run's judge read in its `FINAL PAGE` block: the record
+keeps the page each step started from, so both arms read the page of the last recorded step, while
+a run whose user declared itself done under an `event`, `url` or `text` criterion observed the page
+once more and showed its judge that. Within a pair the trailer is the only difference. The report
+prints how often the informed re-judgement and the stored judgement agree on `success`, as a check
+on the reconstruction.
+
+Blind means blind to the check's verdict, not to the session. The transcript in both arms still
+ends with what the user did, including a `done:` or `give up:` action and its stated reason.
+
+### Which sessions are judged twice
+
+A session is judged when its scenario's criterion is anchored, it reached an outcome, it did not
+fail, and `steps.jsonl` holds as many steps for it as its row counts. `--dry-run` prints the count
+and how many were left out for each reason. Every eligible session is judged in both arms;
+`--limit <n>` stops after the first n in file order, which is a prefix and not a random sample. A
+row is appended only when both judgements returned, and sessions already in `judge-arms.jsonl` are
+skipped, so a pass that stopped can be run again.
+
+Each session costs two judge calls. `--max-usd` is required and is the client's hard stop on
+spend; the provider key comes from the environment as for `agon run`. The usage of each call is
+stored with its judgement in `judge-arms.jsonl`. It is not added to the session's `costUsd` or to
+the run's totals, which stay as the run wrote them.
+
+A `judge-arms.jsonl` row:
+
+| field | what it holds |
+|---|---|
+| `sessionId`, `runId` | the session judged |
+| `judgeModel`, `judgedAt` | the model both arms used, and when |
+| `trailer` | the line the blind arm did not read |
+| `finalPage` | where the `FINAL PAGE` block came from (`observation of the last recorded step`) |
+| `informed`, `blind` | each `{ judgement, messageSha256 }`; `judgement` has the shape of a session's `judgement`, `usage` included |
+
+### What the report adds
+
+When a run directory holds `judge-arms.jsonl`, `judge-vs-outcome.mjs` prints a second table under
+the first, and `--json` carries the same under `arms`. Runs without the file print as before.
+
+- For each arm: the sessions rated high and how many of those the outcome check failed, then the
+  share with its 95% Wilson interval, one line per arm. "Rated high" follows `--min-satisfaction`
+  in both arms.
+- **Verdict moved**: the sessions rated high in one arm and not in the other, split by which arm
+  rated them high, each listed with its outcome and both summaries. This is the paired number, and
+  the one that answers tacendaspace's question most directly: the two rates can sit close together
+  while individual verdicts move in both directions.
+- The same rules as the first table: a second judge whose model starts with `fake/` is listed and
+  kept out of the total, an empty set prints `undefined (0 of 0)`, and under 30 rated-high
+  sessions in either arm the output says `Small sample`.
+
+On the example in [examples/blind-judge](../examples/blind-judge/README.md), a recorded offline
+run whose second judge is scripted to repeat the outcome when told it:
+
+```sh
+node scripts/judge-vs-outcome.mjs examples/blind-judge
+```
+
+```
+judge vs anchored outcome · 1 run(s) read, 0 counted · rated high = judge success
+
+run                   date        judge model   sessions  anchored outcome  judged  rated high  of those, outcome failed  counted
+run_wk6y4sjesld4zlf1  2026-12-24  fake/model-1  6         6                 6       3           0                         no (scripted judge)
+total counted                                   0         0                 0       0           0
+
+outcome check failed on rated-high work: undefined (0 of 0). No sample: no counted session carries a judgement beside an anchored outcome.
+
+blind arm · 1 run(s) with judge-arms.jsonl, 0 counted · each session judged twice: informed read the SESSION ENDED trailer, blind did not
+
+run                   judge model         judged twice  outcome failed  arm       rated high  of those, outcome failed  verdict moved  counted
+run_wk6y4sjesld4zlf1  fake/peeking-judge  6             3               informed  3           0                         3 of 6         no (scripted judge)
+                                                                        blind     6           3
+total counted                             0             0               informed  0           0                         0 of 0
+                                                                        blind     0           0
+
+informed: outcome check failed on rated-high work: undefined (0 of 0)
+blind:    outcome check failed on rated-high work: undefined (0 of 0)
+verdict moved by the trailer: undefined (0 of 0). No sample: no counted session was judged in both arms.
+```
+
+The per-run rows show the layout: told the outcome, the scripted judge rated three sessions high
+and the check failed none of them; not told, it rated all six high and the check failed three.
+Those rows describe the script, not a judge, and the totals stay empty.
 
 ## What a count from this method will and will not show
 
@@ -99,6 +226,13 @@ to check the counting and are not measurements.
   success, so a count taken this way is a floor on how often an uninformed judge would have been
   overruled. tacendaspace's test for a grader is "an outcome I didn't author": the anchored check
   passes it, and the judge, as wired today, has read the check's answer before giving its own.
+  [The blind arm](#the-blind-arm) is the control for this, taken after the run; the judgement a
+  run stores is still the informed one.
+- **The blind arm measures the trailer and nothing else.** The transcript, the final page, the
+  model and the prompt are held fixed, so a moved verdict is the effect of one line. It does not
+  show which arm is right: on a session the check failed, a blind judge that says success may be
+  misled by a transcript that looks finished, or may be seeing a goal the check does not cover.
+  The listed sessions are there to be opened.
 - **The cleanest cases are `check:` scenarios whose user declared itself done.** There the state
   check runs after the user stops, and its failure reads `state check failed after the agent
   declared done`. That is the case tacendaspace describes from their own forecasts, where "the

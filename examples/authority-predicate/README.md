@@ -7,10 +7,18 @@ credential epoch 7 is revoked, the fallback epoch 6 is alive, canaries issued un
 complete by Agon's own writer check, is refused by the authority reader before it reaches a
 verdict.
 
+The predicate also carries `authority.coverage` (`extent`: `full`, `partial` or `none`, with the
+row paths that are `covered` and `notCovered`), a field of its own beside `authority.state`,
+after spark-the-cat pointed out that a partially covered claim "lands in neither state as
+defined". An attested row whose attestation does not reach every path the reader needs is graded
+`AUTHORITY_PARTIAL`, with the uncovered paths printed, and is not served (`cn_11`, `cn_12`); a row
+stamped with the first version of the set, which has no coverage field, is refused by the gate
+(`cn_13`).
+
 | file | what it is |
 |---|---|
-| `canaries.jsonl` | ten canaries: the authority id and epoch each was issued under, its written expected outcome, what the source returned (its `authority` block and its stamp), and the grade the test expects |
-| `negative-test.mjs` | the reader's registry (`example.result_authority.1` = `agon.result.1` plus the three `authority.*` paths), the source-side stamp check, the epoch world, the grader, and the runner |
+| `canaries.jsonl` | fourteen canaries: the authority id and epoch each was issued under, its written expected outcome, what the source returned (its `authority` block, coverage included, and its stamp), and the grade the test expects |
+| `negative-test.mjs` | the reader's registry (`example.result_authority.1` = `agon.result.1` plus the three `authority.*` paths; `example.result_authority.2` = that plus the `authority.coverage.*` paths, the set the reader requires), the source-side stamp and coverage checks, the epoch world, the grader, and the runner |
 
 ```
 pnpm build

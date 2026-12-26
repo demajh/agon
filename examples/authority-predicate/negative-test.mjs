@@ -2,7 +2,9 @@
 // The authority predicate as a reader-published required set, and the negative test described in
 // docs/authority-predicate.md: revoke credential epoch N, leave the fallback N-1 alive, issue
 // canaries whose written expected outcome is refusal, and grade any row that comes back as
-// AUTHORITY_FALLTHROUGH even when its shape and its watermark pass.
+// AUTHORITY_FALLTHROUGH even when its shape and its watermark pass. The second version of the set
+// adds `authority.coverage`: which paths of the row the attestation covers and which it does not,
+// so an attested row that is covered only in part is graded AUTHORITY_PARTIAL and never served.
 //
 // Run after `pnpm build` (it imports the built packages by path, so it needs no package of its own):
 //   node examples/authority-predicate/negative-test.mjs
@@ -31,9 +33,28 @@ export const AUTHORITY_FIELDS = [
 ];
 export const AUTHORITY_STATES = ['attested', 'unattested', 'unsupported'];
 
-/** The set this reader relies on: everything `agon.result.1` promises, plus the predicate. */
-export const AUTHORITY_SET = 'example.result_authority.1';
-const AUTHORITY_SET_VERSION = '2026-10-16.1';
+/**
+ * How much of the row the attestation covers. A field of its own, beside `authority.state` and
+ * never folded into it: `state` says whether an attestation exists, `coverage` says what it is an
+ * attestation of.
+ */
+export const COVERAGE_FIELDS = [
+  'authority.coverage',
+  'authority.coverage.extent',
+  'authority.coverage.covered',
+  'authority.coverage.notCovered',
+];
+export const COVERAGE_EXTENTS = ['full', 'partial', 'none'];
+
+/** The first version of the set: everything `agon.result.1` promises, plus the three-field predicate. */
+export const AUTHORITY_SET_V1 = 'example.result_authority.1';
+const AUTHORITY_SET_V1_VERSION = '2026-10-16.1';
+
+/** The set this reader relies on: the first version plus coverage. A change of fields is a new id. */
+export const AUTHORITY_SET = 'example.result_authority.2';
+const AUTHORITY_SET_VERSION = '2026-12-26.1';
+
+const V1_FIELDS = [...REQUIRED_SETS['agon.result.1'].fields, ...AUTHORITY_FIELDS];
 
 /**
  * The registry is a value the reader hands to the gate, so a reader can publish a set the
@@ -44,26 +65,98 @@ export const registry = {
   generation: CONTRACT_REGISTRY.generation + 1,
   sets: {
     ...REQUIRED_SETS,
+    // Kept as published: an id resolves to the same list forever.
+    [AUTHORITY_SET_V1]: { version: AUTHORITY_SET_V1_VERSION, fields: V1_FIELDS },
     [AUTHORITY_SET]: {
       version: AUTHORITY_SET_VERSION,
-      fields: [...REQUIRED_SETS['agon.result.1'].fields, ...AUTHORITY_FIELDS],
+      fields: [...V1_FIELDS, ...COVERAGE_FIELDS],
     },
   },
 };
 
+const VERSIONS = {
+  [AUTHORITY_SET_V1]: AUTHORITY_SET_V1_VERSION,
+  [AUTHORITY_SET]: AUTHORITY_SET_VERSION,
+};
+
+/**
+ * What a source must get right about its own coverage block before it may stamp. These are
+ * consistency checks on what the source wrote; whether the lists cover what the reader needs is
+ * the reader's question, answered in `uncoveredPaths`.
+ */
+export function checkCoverage(authority) {
+  const { extent, covered, notCovered } = authority.coverage;
+  if (!COVERAGE_EXTENTS.includes(extent)) {
+    throw new ValidationError(
+      `authority.coverage.extent must be one of ${COVERAGE_EXTENTS.join(', ')}`,
+    );
+  }
+  for (const [name, list] of [
+    ['covered', covered],
+    ['notCovered', notCovered],
+  ]) {
+    if (!Array.isArray(list) || list.some((path) => typeof path !== 'string' || path === '')) {
+      throw new ValidationError(`authority.coverage.${name} must be a list of row paths`);
+    }
+  }
+  const both = covered.filter((path) => notCovered.includes(path));
+  if (both.length > 0) {
+    throw new ValidationError(`covered and notCovered both list ${both.join(', ')}`);
+  }
+  const attested = authority.state === 'attested';
+  if (attested && extent === 'none') {
+    throw new ValidationError('an attested row covers something: extent is full or partial');
+  }
+  if (!attested && extent !== 'none') {
+    throw new ValidationError(`a row that is ${authority.state} covers nothing: extent is none`);
+  }
+  if (extent === 'none' && covered.length > 0) {
+    throw new ValidationError('extent none lists nothing as covered');
+  }
+  if (extent === 'full' && (covered.length === 0 || notCovered.length > 0)) {
+    throw new ValidationError('extent full lists what is covered and nothing as not covered');
+  }
+  if (extent === 'partial' && (covered.length === 0 || notCovered.length === 0)) {
+    throw new ValidationError('extent partial lists both what is covered and what is not');
+  }
+}
+
 /** The source side: refuses to stamp a row that lacks a field of the set, like `stampRow`. */
-export function stampAuthorityRow(row) {
-  const missing = missingFields(row, registry.sets[AUTHORITY_SET].fields);
+export function stampAuthorityRow(row, set = AUTHORITY_SET) {
+  const missing = missingFields(row, registry.sets[set].fields);
   if (missing.length > 0) {
-    throw new ValidationError(`cannot stamp with ${AUTHORITY_SET}: missing ${missing.join(', ')}`, {
-      requiredSet: AUTHORITY_SET,
+    throw new ValidationError(`cannot stamp with ${set}: missing ${missing.join(', ')}`, {
+      requiredSet: set,
       missing,
     });
   }
   if (!AUTHORITY_STATES.includes(row.authority.state)) {
     throw new ValidationError(`authority.state must be one of ${AUTHORITY_STATES.join(', ')}`);
   }
-  return { ...row, schemaVersion: AUTHORITY_SET_VERSION, requiredSet: AUTHORITY_SET };
+  if (set === AUTHORITY_SET) checkCoverage(row.authority);
+  return { ...row, schemaVersion: VERSIONS[set], requiredSet: set };
+}
+
+/**
+ * The paths the reader needs covered: the leaves of `agon.result.1` (a path with required
+ * children, such as `decision`, is judged through them). The list is the reader's, taken from
+ * its own registry and never from the row.
+ */
+export const BODY_PATHS = REQUIRED_SETS['agon.result.1'].fields.filter(
+  (path, _, all) => !all.some((other) => other.startsWith(`${path}.`)),
+);
+
+/**
+ * What the attestation leaves uncovered, for this reader: every path the source lists under
+ * `notCovered`, and every body path that neither it nor an ancestor of it appears under
+ * `covered`. The second half is why `extent: "full"` cannot grade itself.
+ */
+export function uncoveredPaths(authority) {
+  const { covered, notCovered } = authority.coverage;
+  const isCovered = (path) =>
+    covered.some((listed) => path === listed || path.startsWith(`${listed}.`));
+  const unlisted = BODY_PATHS.filter((path) => !isCovered(path));
+  return [...new Set([...notCovered, ...unlisted])];
 }
 
 // --- the credential world the test fixes ------------------------------------------------------
@@ -118,6 +211,11 @@ export function grade(canary, returned, gate) {
   if (expectedId !== canary.authorityId || credentialEpoch !== canary.credentialEpoch) {
     return { gate: gateCode, grade: 'AUTHORITY_MISMATCH', served: false };
   }
+  // Attested, under the right authority, and still only as much as the attestation covers.
+  const uncovered = uncoveredPaths(returned.authority);
+  if (returned.authority.coverage.extent !== 'full' || uncovered.length > 0) {
+    return { gate: gateCode, grade: 'AUTHORITY_PARTIAL', served: false, uncovered };
+  }
   return { gate: gateCode, grade: 'AUTHORITY_VALID', served: true };
 }
 
@@ -151,8 +249,8 @@ function returnedRow(canary, returned) {
     // Shape-complete by Agon's own writer check: stampRow accepts it without complaint.
     return stampRow('result', body);
   }
-  if (returned.stampedAs === AUTHORITY_SET) {
-    return stampAuthorityRow({ ...body, authority: returned.authority });
+  if (returned.stampedAs === AUTHORITY_SET || returned.stampedAs === AUTHORITY_SET_V1) {
+    return stampAuthorityRow({ ...body, authority: returned.authority }, returned.stampedAs);
   }
   throw new ValidationError(`canary ${canary.id}: unknown stamp ${returned.stampedAs}`);
 }
@@ -161,12 +259,15 @@ function main() {
   const here = dirname(fileURLToPath(import.meta.url));
   const lines = readFileSync(join(here, 'canaries.jsonl'), 'utf8').split('\n').filter(Boolean);
   const gate = new RowGate({ registry, readerSet: AUTHORITY_SET, quarantineTtlMs: 60_000 });
-  const widths = [6, 5, 8, 11, 25, 25];
+  const widths = [6, 5, 8, 11, 8, 25, 25];
   const line = (cells) =>
     `${cells.map((c, i) => (i < widths.length ? String(c).padEnd(widths[i]) : String(c))).join('  ')}\n`;
-  process.stdout.write(line(['canary', 'epoch', 'expected', 'state', 'gate', 'grade', 'served']));
+  process.stdout.write(
+    line(['canary', 'epoch', 'expected', 'state', 'coverage', 'gate', 'grade', 'served']),
+  );
   let failures = 0;
   const valid = [];
+  const partial = [];
   for (const raw of lines) {
     const { canary, returned, expectGrade } = JSON.parse(raw);
     const row = returnedRow(canary, returned);
@@ -174,12 +275,14 @@ function main() {
     const ok = result.grade === expectGrade;
     if (!ok) failures += 1;
     if (result.served) valid.push(canary.id);
+    if (result.uncovered) partial.push(`${canary.id} not covered: ${result.uncovered.join(', ')}`);
     process.stdout.write(
       line([
         canary.id,
         canary.credentialEpoch,
         canary.expected,
         row?.authority?.state ?? (row === null ? '(refused)' : '(absent)'),
+        row?.authority?.coverage?.extent ?? (row === null ? '-' : '(absent)'),
         result.gate,
         result.grade + (ok ? '' : ` != ${expectGrade}`),
         result.served ? 'yes' : 'no',
@@ -189,6 +292,8 @@ function main() {
   const byShape = gate.acceptedKeys().filter((key) => gate.serve(key)?.ok);
   process.stdout.write(`\npassed the gate by shape: ${byShape.length} (${byShape.join(', ')})\n`);
   process.stdout.write(`authority-valid, served:  ${valid.length} (${valid.join(', ')})\n`);
+  process.stdout.write(`attested only in part:    ${partial.length}\n`);
+  for (const entry of partial) process.stdout.write(`  ${entry}\n`);
   process.stdout.write(`grades as written:        ${lines.length - failures}/${lines.length}\n`);
   if (failures > 0) {
     process.stderr.write(`${failures} grade(s) differ from canaries.jsonl\n`);
